@@ -30,13 +30,13 @@ describe('App Shell Route Slots & Boundaries', () => {
       render(<App />);
     });
 
-    // Navigate to Patient Reserved Slot
-    const patientLink = screen.getByRole('link', { name: /Patient \(Reserved\)/i });
+    // Navigate to Patient Experience route
+    const patientLink = screen.getByRole('link', { name: /Patient Experience/i });
     await act(async () => {
       fireEvent.click(patientLink);
     });
-    expect(screen.getByText(/Patient Rehabilitation Experience/i)).toBeInTheDocument();
-    expect(screen.getByText(/Person 4 \(Middle 30%\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Choose Your Language/i)).toBeInTheDocument();
+    expect(screen.getByTestId('demo-data-banner')).toBeInTheDocument();
 
     // Navigate to Doctor Reserved Slot
     const doctorLink = screen.getByRole('link', { name: /Doctor \(Reserved\)/i });

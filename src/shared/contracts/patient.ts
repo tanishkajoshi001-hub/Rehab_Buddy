@@ -1,57 +1,69 @@
 /**
- * @fileoverview Canonical Patient Application Contracts (Provisional v0.1).
- * @version 0.1.0-provisional
+ * @fileoverview Canonical Patient Application Contracts (PRD Section 6.2).
+ * @version 1.0.0
  * @owner Person 4 (feature/patient-experience) — Authoritative for validation and finalization.
  *
  * Notes:
  * - Person 4 owns PatientDataPort as a domain port interface.
  * - Person 2 implements the production Supabase adapter behind PatientDataPort.
+ * - Reuses ExerciseDefinition and ClinicianReviewStatus from `./motion` without forking.
  */
 
-import type { DoctorId, IsoTimestamp, PatientId, PlanId, SessionId } from './app';
-import type { ExerciseId } from './motion';
+import type { IsoTimestamp, PatientId, PlanId, SessionId } from './app';
+import type { ClinicianReviewStatus, ExerciseDefinition, ExerciseId } from './motion';
 
 /** Visual Analog Scale (VAS) pain rating from 0 (no pain) to 10 (worst pain). */
 export type PainRating = number;
 
-/** Prescribed exercise entry inside a patient's care plan. */
-export interface PrescribedExerciseItem {
+/**
+ * Clinician-assigned exercise entry combining patient-facing display metadata
+ * with Person 3's authoritative ExerciseDefinition.
+ */
+export interface PatientExerciseAssignment {
   exerciseId: ExerciseId;
-  customRepGoal?: number;
-  customHoldSeconds?: number;
+  displayName: string;
+  shortDescription: string;
+  instructionKey: string;
+  demoAssetPath: string | null;
+  clinicianReviewStatus: ClinicianReviewStatus;
+  trackingDefinition: ExerciseDefinition;
 }
 
 /** Doctor-assigned exercise plan consumed by the patient experience. */
 export interface PatientPlan {
-  planId: PlanId;
   patientId: PatientId;
-  doctorId: DoctorId | null;
+  planId: PlanId;
   assignedAt: IsoTimestamp;
-  exercises: PrescribedExerciseItem[];
+  painStopThreshold: number;
+  assignedExercises: PatientExerciseAssignment[];
 }
 
-/** Local or synced record of a completed/aborted rehabilitation session. */
+/**
+ * Record of a completed or stopped rehabilitation session constructed by the
+ * patient workflow from TrackingSessionResult and session workflow state.
+ */
 export interface PatientSessionRecord {
-  sessionId: SessionId;
+  id: SessionId;
   patientId: PatientId;
   exerciseId: ExerciseId;
   startedAt: IsoTimestamp;
   endedAt: IsoTimestamp;
-  /** Pre-session pain rating (0–10), null if not yet captured. */
-  prePainRating: PainRating | null;
-  /** Post-session pain rating (0–10), null if session aborted before completion. */
-  postPainRating: PainRating | null;
   repsCompleted: number;
-  repsTarget: number;
-  /** Posture accuracy percentage (0–100), or null if no valid reps were recorded. */
+  repGoal: number | null;
+  holdCompletedMs: number;
+  holdGoalMs: number | null;
   accuracyPercent: number | null;
-  abortedDueToPain: boolean;
-  syncStatus: 'local-only' | 'pending' | 'synced';
+  painBefore: PainRating;
+  painAfter: PainRating;
+  derivedDataConsentGranted: boolean;
+  derivedDataConsentAt: IsoTimestamp | null;
+  stopReason: string;
+  durationSeconds: number;
 }
 
 /**
  * Domain data port owned by Person 4.
- * Person 4 may build an offline/mock local implementation; Person 2 provides the Supabase adapter.
+ * Person 4 provides a local deterministic demo adapter; Person 2 provides the Supabase adapter.
  */
 export interface PatientDataPort {
   getAssignedPlan(patientId: PatientId): Promise<PatientPlan | null>;
