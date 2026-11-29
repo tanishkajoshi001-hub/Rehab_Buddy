@@ -1,0 +1,270 @@
+/**
+ * @fileoverview Patient Experience Localization Schema (PRD Section 7.1).
+ * @owner Person 4 (feature/patient-experience)
+ */
+
+import type { SupportedLanguage } from '../../shared/contracts';
+
+export interface ExerciseCopyEntry {
+  displayName: string;
+  shortDescription: string;
+  steps: readonly string[];
+  visualAlt: string;
+}
+
+export interface PatientTranslations {
+  common: {
+    demoBannerTitle: string;
+    demoBannerBody: string;
+    unvalidatedBadge: string;
+    reviewedBadge: string;
+    medicalAdviceNotice: string;
+    backButton: string;
+    continueButton: string;
+    retryButton: string;
+    changeLanguageLabel: string;
+    notAvailable: string;
+    viewProgressButton: string;
+  };
+  p01: {
+    stepBadge: string;
+    languageHeading: string;
+    languageSubheading: string;
+    englishOptionTitle: string;
+    englishOptionSubtitle: string;
+    hindiOptionTitle: string;
+    hindiOptionSubtitle: string;
+    selectedBadge: string;
+    welcomeHeading: string;
+    welcomeLead: string;
+    welcomePoints: readonly string[];
+    welcomeMedicalTitle: string;
+    welcomeMedicalBody: string;
+    startJourneyCta: string;
+  };
+  p02: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    cameraSectionTitle: string;
+    cameraOnDeviceNote: string;
+    cameraNotMedicalNote: string;
+    cameraConsentCheckboxLabel: string;
+    dataSectionTitle: string;
+    dataSectionDescription: string;
+    dataShareOptionTitle: string;
+    dataShareOptionDesc: string;
+    dataLocalOnlyOptionTitle: string;
+    dataLocalOnlyOptionDesc: string;
+    consentRequiredHint: string;
+    exitButton: string;
+    exitHeading: string;
+    exitBody: string;
+    returnToConsentButton: string;
+  };
+  p03: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    loadingLabel: string;
+    emptyTitle: string;
+    emptyBody: string;
+    loadErrorTitle: string;
+    loadErrorBody: string;
+    readOnlyNote: string;
+    demoConfigNotice: string;
+    bodyRegionLabel: string;
+    upperLimbLabel: string;
+    repGoalLabel: string;
+    holdGoalLabel: string;
+    missingVisualTitle: string;
+    missingVisualBody: string;
+    selectExerciseCta: string;
+    instructionsHeading: string;
+    thresholdConfigLabel: string;
+  };
+  p04: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    selectedExerciseLabel: string;
+    scaleLegend: string;
+    lowPainEndpoint: string;
+    moderatePainLabel: string;
+    highPainEndpoint: string;
+    selectedPainLabel: string;
+    noSelectionLabel: string;
+    selectionRequiredError: string;
+    demoThresholdNotePrefix: string;
+    demoThresholdNoteSuffix: string;
+    safetyBlockedTitle: string;
+    safetyBlockedReasonThreshold: string;
+    safetyBlockedReasonInvalidConfig: string;
+    safetyBlockedGuidance: string;
+    backToPlanButton: string;
+  };
+  p05: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    startCameraSetupButton: string;
+    startExerciseButton: string;
+    retrySetupButton: string;
+    stopSetupButton: string;
+    backToPlanButton: string;
+    videoAriaLabel: string;
+    mockAdapterBadge: string;
+    caregiverNoteTitle: string;
+    caregiverNoteBody: string;
+    checklistDistanceTitle: string;
+    checklistDistanceDesc: string;
+    checklistLightingTitle: string;
+    checklistLightingDesc: string;
+    checklistStabilityTitle: string;
+    checklistStabilityDesc: string;
+    statusIdle: string;
+    statusInitializing: string;
+    statusReady: string;
+    statusNoPerson: string;
+    statusLowConfidence: string;
+    statusErrorTitle: string;
+    statusErrorRecovery: string;
+    missingLandmarksLabel: string;
+    demoSetupControlsTitle: string;
+    demoSimulateNoPerson: string;
+    demoSimulateLowConfidence: string;
+    demoSimulateReady: string;
+    demoSimulateError: string;
+  };
+  p06: {
+    stepBadge: string;
+    goalLabelReps: string;
+    goalLabelHold: string;
+    repsCompletedLabel: string;
+    holdElapsedLabel: string;
+    phaseLabel: string;
+    angleLabel: string;
+    guidanceLabel: string;
+    noGuidanceYet: string;
+    formStatus: {
+      correct: string;
+      incorrect: string;
+      insufficient_data: string;
+      not_evaluated: string;
+    };
+    phases: {
+      waiting: string;
+      outbound: string;
+      target: string;
+      returning: string;
+      holding: string;
+      complete: string;
+    };
+    feedbackCodes: Record<string, string>;
+    voiceMuteButton: string;
+    voiceUnmuteButton: string;
+    voiceReplayButton: string;
+    voiceUnavailableNote: string;
+    voiceMutedNote: string;
+    demoSessionControlsTitle: string;
+    demoEmitRepStep: string;
+    demoEmitHoldStep: string;
+    demoEmitOutOfRange: string;
+    demoEmitPoseNotClear: string;
+    demoEmitPersonLost: string;
+    demoEmitGoalComplete: string;
+    demoEmitCameraError: string;
+  };
+  p07: {
+    pauseButton: string;
+    resumeButton: string;
+    stopButton: string;
+    painStopButton: string;
+    pausedTitle: string;
+    pausedBody: string;
+    degradedTitle: string;
+    degradedBody: string;
+    preservedCountsLabel: string;
+    goalReachedTitle: string;
+    goalReachedBody: string;
+    stoppedTitle: string;
+    stoppedBodyUser: string;
+    stoppedBodyPain: string;
+    stoppedBodyError: string;
+    proceedToPostPainButton: string;
+    resumeBlockedPainTitle: string;
+    resumeBlockedPainBody: string;
+  };
+  p08: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    earlyStopNote: string;
+    scaleLegend: string;
+    selectedPainLabel: string;
+    noSelectionLabel: string;
+    selectionRequiredError: string;
+    submitSummaryButton: string;
+  };
+  p09: {
+    stepBadge: string;
+    heading: string;
+    outcomes: {
+      completed: string;
+      partial: string;
+      user_stopped: string;
+      safety_stopped: string;
+      error_stopped: string;
+    };
+    exerciseLabel: string;
+    dateTimeLabel: string;
+    durationLabel: string;
+    secondsUnit: string;
+    repsLabel: string;
+    holdTimeLabel: string;
+    accuracyLabel: string;
+    painBeforeLabel: string;
+    painAfterLabel: string;
+    stopReasonLabel: string;
+    stopReasons: Record<string, string>;
+    painAlertTitle: string;
+    painAlertBody: string;
+    saveStatusSaving: string;
+    saveStatusSaved: string;
+    saveStatusErrorTitle: string;
+    saveStatusErrorBody: string;
+    retrySaveButton: string;
+    consentDeclinedTitle: string;
+    consentDeclinedBody: string;
+    viewProgressCta: string;
+    backToPlanCta: string;
+  };
+  p10: {
+    stepBadge: string;
+    heading: string;
+    subheading: string;
+    loadingLabel: string;
+    loadErrorTitle: string;
+    loadErrorBody: string;
+    emptyTitle: string;
+    emptyBody: string;
+    summarySessionsLabel: string;
+    summaryRepsLabel: string;
+    summaryHoldLabel: string;
+    chartTitle: string;
+    chartSubtitle: string;
+    tableTitle: string;
+    colDate: string;
+    colExercise: string;
+    colReps: string;
+    colHold: string;
+    colAccuracy: string;
+    colPain: string;
+    colOutcome: string;
+    backToPlanButton: string;
+    backToSummaryButton: string;
+  };
+  exercises: Record<string, ExerciseCopyEntry>;
+}
+
+export type PatientTranslationCatalog = Record<SupportedLanguage, PatientTranslations>;

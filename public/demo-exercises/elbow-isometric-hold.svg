@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" role="img" aria-labelledby="title desc">
+  <title id="title">Demo Visual: Elbow Isometric Hold</title>
+  <desc>Illustrative diagram showing arm bent near 60 degrees and held steady for the target duration.</desc>
+  <rect width="360" height="200" rx="16" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+  <rect x="14" y="14" width="96" height="22" rx="11" fill="#134e4a" stroke="#14b8a6" stroke-width="1"/>
+  <text x="62" y="29" text-anchor="middle" fill="#99f6e4" font-family="system-ui, sans-serif" font-size="10" font-weight="700">DEMO VISUAL</text>
+
+  <!-- Arm at steady target angle -->
+  <g transform="translate(132, 72)">
+    <circle cx="0" cy="-16" r="10" fill="#134e4a" stroke="#2dd4bf" stroke-width="2"/>
+    <line x1="0" y1="0" x2="0" y2="54" stroke="#0d9488" stroke-width="8" stroke-linecap="round"/>
+    <line x1="0" y1="54" x2="42" y2="20" stroke="#2dd4bf" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="5" fill="#5eead4"/>
+    <circle cx="0" cy="54" r="6" fill="#2dd4bf"/>
+    <circle cx="42" cy="20" r="5" fill="#99f6e4"/>
+    <path d="M0 32 A22 22 0 0 1 17 40" fill="none" stroke="#5eead4" stroke-width="2"/>
+    <text x="18" y="104" text-anchor="middle" fill="#5eead4" font-family="system-ui, sans-serif" font-size="11" font-weight="600">Hold Steady (~60°)</text>
+  </g>
+
+  <!-- Timer badge -->
+  <g transform="translate(262, 102)">
+    <circle cx="0" cy="0" r="30" fill="#151f32" stroke="#2dd4bf" stroke-width="2.5"/>
+    <line x1="0" y1="0" x2="0" y2="-16" stroke="#99f6e4" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="0" y1="0" x2="11" y2="6" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="0" y="48" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">Demo Hold: 3s</text>
+  </g>
+</svg>

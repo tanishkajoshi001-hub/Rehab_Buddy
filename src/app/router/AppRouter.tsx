@@ -4,6 +4,7 @@ import { useAppShell } from '../providers/useAppShell';
 import { TrackingSlot } from '../slots/TrackingSlot';
 import { ReservedSlotPage } from '../slots/ReservedSlotPage';
 import { NotFoundPage } from '../boundaries/NotFoundPage';
+import { PatientExperiencePage } from '../../features/patient';
 
 export const AppRouter: React.FC = () => {
   const { currentPath, navigate } = useAppShell();
@@ -20,20 +21,7 @@ export const AppRouter: React.FC = () => {
     currentPath === APP_ROUTES.PATIENT ||
     currentPath.startsWith(`${APP_ROUTES.PATIENT}/`)
   ) {
-    return (
-      <ReservedSlotPage
-        slotTitle="Patient Rehabilitation Experience"
-        routePath={APP_ROUTES.PATIENT}
-        owner="Person 4 (Middle 30%)"
-        branchName="feature/patient-experience"
-        reservedPaths={[
-          'src/features/patient/**',
-          'src/features/progress/**',
-          'src/features/i18n/**',
-        ]}
-        onReturnHome={() => navigate(APP_ROUTES.HOME)}
-      />
-    );
+    return <PatientExperiencePage />;
   }
 
   if (
