@@ -9,7 +9,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const navItems = [
     { label: 'Tracking Base (M1)', path: APP_ROUTES.HOME, matchPrefix: APP_ROUTES.TRACKING },
     { label: 'Patient Experience', path: APP_ROUTES.PATIENT, matchPrefix: APP_ROUTES.PATIENT },
-    { label: 'Doctor (Reserved)', path: APP_ROUTES.DOCTOR, matchPrefix: APP_ROUTES.DOCTOR },
+    { label: 'Doctor Portal', path: APP_ROUTES.DOCTOR, matchPrefix: APP_ROUTES.DOCTOR },
   ];
 
   const isRouteActive = (path: string, matchPrefix: string): boolean => {
@@ -39,7 +39,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
                   navigate(item.path);
                 }}
                 aria-current={active ? 'page' : undefined}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+                className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-medium inline-flex items-center whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
                   active
                     ? 'bg-slate-800 text-brand-300 border border-slate-700'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'

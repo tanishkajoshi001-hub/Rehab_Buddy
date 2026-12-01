@@ -131,6 +131,9 @@ export const patientEn: PatientTranslations = {
     backToPlanButton: 'Back to Today’s Plan',
     videoAriaLabel: 'Tracking surface preview',
     mockAdapterBadge: 'DEMO TRACKING ADAPTER',
+    liveCameraBadge: 'LIVE ON-DEVICE CAMERA',
+    useDemoSimulatorButton: 'Switch to Demo Simulator',
+    useLiveCameraButton: 'Use Live Camera',
     caregiverNoteTitle: 'Need help placing your phone?',
     caregiverNoteBody:
       'A caregiver may help position your phone or laptop at chest height. No caregiver details are collected or stored.',
@@ -337,6 +340,17 @@ export const patientEn: PatientTranslations = {
         'Hold steady until the timer completes, then relax.',
       ],
       visualAlt: 'Demo diagram showing elbow held steady at target angle with timer',
+    },
+    elbow_gentle_flexion_rep: {
+      displayName: 'Elbow Gentle Flexion (Low-ROM Demo)',
+      shortDescription:
+        'Slowly bend your elbow comfortably to the gentle mid-range target angle (~90°) and return smoothly.',
+      steps: [
+        'Keep your upper arm relaxed against your side.',
+        'Bend your forearm upward smoothly only to a comfortable mid-range angle.',
+        'Lower your forearm slowly back to the resting extended position.',
+      ],
+      visualAlt: 'Demo diagram showing gentle mid-range elbow flexion and extension',
     },
   },
 };

@@ -1,6 +1,6 @@
 # Shared Contracts Reference (`src/shared/contracts/`)
 
-> **Current Status**: `v0.1.0-provisional`  
+> **Current Status**: `v1.0.0` (Frozen by Person 2 Final Integration)  
 > **Canonical Barrel**: `src/shared/contracts/index.ts`
 
 ---
@@ -49,3 +49,10 @@ All `v0.1` contracts are **provisional** until **Person 3** and **Person 4** val
 - **Summary of Changes**:
   - `src/shared/contracts/motion.ts` finalized to `v1.0.0` per Person 3 PRD Page 9 (`ExerciseDefinition` with config-driven `angle` triplet and `clinicianReviewStatus: 'demo_unvalidated' | 'reviewed'`, `TrackingSnapshot` with `holdElapsedMs`/`holdGoalMs`/`holdComplete`/`feedbackCode`/`missingLandmarks`/`errorCode`, `TrackingSessionResult`, and `RehabTrackingController`).
   - `src/shared/contracts/motion.ts` contains **types/interfaces only** (no reverse runtime imports from `src/features/*`). Person 4 imports runtime controller factories (`createRehabTrackingController`) and `PoseTrackingSurface` from `src/features/rehab-tracking`.
+
+---
+
+## 5. Final Contract Freeze — `v1.0.0` (`feature/backend-doctor-release`)
+
+- **Owner**: **Person 2** (`feature/backend-doctor-release`)
+- **Summary**: Promoted `src/shared/contracts/doctor.ts` to `v1.0.0` (`painAlertCount?: number` on `DoctorPatientSummaryDTO`) and implemented offline-first + Supabase adapters (`HybridPatientDataPort`, `HybridDoctorDataPort`) behind `src/shared/adapters/index.ts`.

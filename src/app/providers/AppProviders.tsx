@@ -6,6 +6,9 @@ import { publicAppConfig } from '../config/env';
 import { ErrorBoundary } from '../boundaries/ErrorBoundary';
 import { LoadingFallback } from '../boundaries/LoadingFallback';
 import { AppShellContext } from './useAppShell';
+import { registerAppOfflineSeeds } from '../offline/registerAppOfflineSeeds';
+
+registerAppOfflineSeeds();
 
 export const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguage] = useState<SupportedLanguage>(publicAppConfig.defaultLanguage);

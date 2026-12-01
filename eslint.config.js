@@ -34,6 +34,23 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/shared/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/features/**', '../features/**', '../../features/**', '*features*'],
+              message:
+                'Architecture violation: src/shared/ must not depend on src/features/. Use contracts & dependency injection.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Preserved Mission 01 Person 3 & existing test files: defer internal refactors to Person 3
     files: ['src/features/camera/**/*.{ts,tsx}', 'src/features/pose/**/*.{ts,tsx}', 'src/test/**/*.{ts,tsx}'],
     rules: {

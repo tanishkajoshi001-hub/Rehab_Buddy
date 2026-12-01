@@ -7,7 +7,7 @@ import type {
   SupportedLanguage,
   TrackingSnapshot,
 } from '../../shared/contracts';
-import { Container } from '../../shared/ui';
+import { Alert, Container } from '../../shared/ui';
 import { MedicalDisclaimerBanner } from '../../components/ui/PrivacyBanner';
 import {
   PatientVoiceCoach,
@@ -21,8 +21,13 @@ import { ProgressScreen } from '../progress';
 import {
   DEMO_PATIENT_ID,
   MockPatientDataPort,
-  createMockPatientDataPort,
 } from './demo/mockPatientDataPort';
+import {
+  HybridPatientDataPort,
+  createPatientDataPort,
+  isOfflineStorageVolatile,
+  isSupabaseConfigured,
+} from '../../shared/adapters';
 import {
   MockRehabTrackingController,
   createMockRehabTrackingController,
@@ -38,6 +43,8 @@ import {
   reducePatientWorkflow,
 } from './workflow/patientWorkflow';
 import { DemoDataBanner } from './components/DemoDataBanner';
+import { useCamera } from '../camera/hooks/useCamera';
+import { createRehabTrackingController } from '../rehab-tracking';
 import { LanguageWelcomeScreen } from './components/LanguageWelcomeScreen';
 import { ConsentScreen } from './components/ConsentScreen';
 import { AssignedPlanScreen } from './components/AssignedPlanScreen';
@@ -67,16 +74,37 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
 }) => {
   const { language, setLanguage, t } = useAppShell();
   const activeDataPort = useMemo(
-    () => dataPort ?? createMockPatientDataPort({ patientId }),
-    [dataPort, patientId]
+    () => dataPort ?? createPatientDataPort(),
+    [dataPort]
   );
 
-  const [internalController] = useState<RehabTrackingController | null>(() =>
+  const hasCameraApi =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+  const prefersMockByQuery =
+    (typeof window !== 'undefined' &&
+      ['1', 'true'].includes(new URLSearchParams(window.location.search).get('mock') ?? '')) ||
+    !hasCameraApi;
+  const [useMockMode, setUseMockMode] = useState<boolean>(prefersMockByQuery);
+
+  const [internalLiveController] = useState<RehabTrackingController | null>(() =>
+    externalController ? null : createRehabTrackingController()
+  );
+  const [internalMockController] = useState<RehabTrackingController | null>(() =>
     externalController ? null : createMockRehabTrackingController()
   );
-  const activeController = externalController ?? internalController!;
+  const activeController =
+    externalController ?? (useMockMode ? internalMockController! : internalLiveController!);
   const isMockController = activeController instanceof MockRehabTrackingController;
-  const isMockDataPort = activeDataPort instanceof MockPatientDataPort;
+  const isMockDataPort =
+    activeDataPort instanceof MockPatientDataPort || !isSupabaseConfigured();
+
+  const {
+    cameraState,
+    stream,
+    startCamera,
+    stopCamera,
+  } = useCamera();
 
   const [workflow, dispatch] = useReducer(
     reducePatientWorkflow,
@@ -134,10 +162,14 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
   const [progressSessions, setProgressSessions] = useState<PatientSessionRecord[]>([]);
   const [progressLoading, setProgressLoading] = useState<boolean>(false);
   const [progressError, setProgressError] = useState<string | null>(null);
+  const [storageVolatileWarning, setStorageVolatileWarning] = useState<boolean>(() =>
+    isOfflineStorageVolatile()
+  );
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const attachedVideoRef = useRef<HTMLVideoElement | null>(null);
+  const liveExerciseStartedRef = useRef<boolean>(false);
   const stopInFlightRef = useRef<boolean>(false);
   const postPainSubmittedRef = useRef<boolean>(false);
   const saveInFlightRef = useRef<boolean>(false);
@@ -157,6 +189,11 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
       voiceCoach.cancel();
       try {
         const result = setupStarted ? await activeController.stop() : null;
+        if (!isMockController) {
+          stopCamera();
+        }
+        liveExerciseStartedRef.current = false;
+        attachedVideoRef.current = null;
         if (mode === 'goal' && result) {
           dispatch({ type: 'GOAL_REACHED', result });
         } else {
@@ -167,6 +204,9 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
           });
         }
       } catch {
+        if (!isMockController) {
+          stopCamera();
+        }
         dispatch({
           type: 'STOP_SESSION',
           stopReason: 'tracking_error',
@@ -176,7 +216,7 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
         stopInFlightRef.current = false;
       }
     },
-    [activeController, setupStarted, voiceCoach]
+    [activeController, isMockController, setupStarted, stopCamera, voiceCoach]
   );
 
   // Subscribe to controller snapshots and dispose internally owned controller on teardown.
@@ -263,12 +303,127 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
   }, [activeController, freezeAndStopController, voiceCoach]);
 
   useEffect(() => {
-    return () => {
-      if (internalController) {
-        void internalController.dispose();
+    const handleOnline = () => {
+      if (activeDataPort instanceof HybridPatientDataPort) {
+        void activeDataPort.flushPendingSync(patientId);
       }
     };
-  }, [internalController]);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [activeDataPort, patientId]);
+
+  useEffect(() => {
+    return () => {
+      if (internalLiveController) {
+        void internalLiveController.dispose();
+      }
+      if (internalMockController) {
+        void internalMockController.dispose();
+      }
+    };
+  }, [internalLiveController, internalMockController]);
+
+  // Synchronize live webcam MediaStream and re-attach controller media whenever
+  // CameraSetupScreen (P05) unmounts and ActiveExerciseScreen (P06) mounts new DOM refs.
+  useEffect(() => {
+    if (isMockController || !setupStarted) return;
+
+    const currentState = workflow.state;
+    if (
+      cameraState === 'permission_denied' ||
+      cameraState === 'unavailable' ||
+      cameraState === 'error'
+    ) {
+      if (currentState === 'CAMERA_SETUP' || currentState === 'READY') {
+        dispatch({ type: 'CAMERA_SETUP_FAILED', errorCode: cameraState.toUpperCase() });
+      } else if (
+        currentState === 'ACTIVE' ||
+        currentState === 'PAUSED' ||
+        currentState === 'TRACKING_DEGRADED'
+      ) {
+        void freezeAndStopController('stop', 'camera_lost');
+      }
+      return;
+    }
+
+    if (cameraState === 'interrupted' && currentState === 'ACTIVE') {
+      activeController.pause('CAMERA_INTERRUPTED');
+      dispatch({ type: 'TRACKING_INTERRUPTED' });
+      return;
+    }
+
+    const isSessionView =
+      currentState === 'CAMERA_SETUP' ||
+      currentState === 'READY' ||
+      currentState === 'ACTIVE' ||
+      currentState === 'PAUSED' ||
+      currentState === 'TRACKING_DEGRADED';
+
+    if (!isSessionView || cameraState !== 'active' || !stream) return;
+
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || !workflow.selectedExercise) return;
+
+    const needsMediaAttach =
+      attachedVideoRef.current !== video || video.srcObject !== stream;
+    const needsExerciseStart = !liveExerciseStartedRef.current;
+    if (!needsMediaAttach && !needsExerciseStart) return;
+
+    let cancelled = false;
+    const exerciseDef = workflow.selectedExercise.trackingDefinition;
+
+    async function syncLiveMedia() {
+      try {
+        if (video!.srcObject !== stream) {
+          video!.srcObject = stream;
+        }
+        try {
+          await video!.play();
+        } catch {
+          // Ignore autoplay promise interruptions
+        }
+        if (cancelled) return;
+
+        if (needsMediaAttach) {
+          await activeController.attachMedia(video!, canvas!);
+          attachedVideoRef.current = video;
+        }
+        if (cancelled) return;
+
+        if (needsExerciseStart) {
+          liveExerciseStartedRef.current = true;
+          await activeController.startExercise(exerciseDef);
+          const latest = activeController.getSnapshot();
+          setSnapshot(latest);
+          if (latest.status === 'ready' || latest.status === 'tracking') {
+            dispatch({ type: 'TRACKING_STATUS_UPDATED', ready: true, degraded: false });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          liveExerciseStartedRef.current = false;
+          dispatch({ type: 'CAMERA_SETUP_FAILED', errorCode: 'CAMERA_INIT_FAILED' });
+        }
+      }
+    }
+
+    void syncLiveMedia();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeController,
+    cameraState,
+    freezeAndStopController,
+    isMockController,
+    setupStarted,
+    stream,
+    workflow.selectedExercise,
+    workflow.state,
+  ]);
 
   const loadAssignedPlan = useCallback(async () => {
     const requestId = ++activePlanRequestIdRef.current;
@@ -325,11 +480,13 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
       dispatch({ type: 'MARK_SAVE_STARTED' });
       try {
         const outcome = await persistSessionIfConsented(activeDataPort, record);
+        setStorageVolatileWarning(isOfflineStorageVolatile());
         if (outcome === 'saved') {
           persistedSessionIdsRef.current.add(record.id);
           dispatch({ type: 'MARK_SAVE_SUCCEEDED' });
         }
       } catch {
+        setStorageVolatileWarning(isOfflineStorageVolatile());
         dispatch({ type: 'MARK_SAVE_FAILED', errorCode: 'SAVE_SESSION_FAILED' });
       } finally {
         saveInFlightRef.current = false;
@@ -377,9 +534,13 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
 
   const handleReturnToPlan = () => {
     voiceCoach.cancel();
+    if (!isMockController) {
+      stopCamera();
+    }
     setSetupStarted(false);
     setResumeBlockedReason(null);
     attachedVideoRef.current = null;
+    liveExerciseStartedRef.current = false;
     stopInFlightRef.current = false;
     postPainSubmittedRef.current = false;
     dispatch({ type: 'RETURN_TO_PLAN' });
@@ -397,6 +558,13 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
     setSetupStarted(true);
     setResumeBlockedReason(null);
     stopInFlightRef.current = false;
+    liveExerciseStartedRef.current = false;
+    attachedVideoRef.current = null;
+
+    if (!isMockController) {
+      await startCamera();
+      return;
+    }
 
     try {
       if (attachedVideoRef.current !== videoRef.current) {
@@ -416,8 +584,23 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
 
   const handleRetryCameraSetup = async () => {
     attachedVideoRef.current = null;
+    liveExerciseStartedRef.current = false;
     dispatch({ type: 'RETRY_CAMERA_SETUP' });
     await handleStartCameraSetup();
+  };
+
+  const handleSwitchTrackingMode = () => {
+    if (externalController) return;
+    if (!isMockController) {
+      stopCamera();
+    }
+    setSetupStarted(false);
+    attachedVideoRef.current = null;
+    liveExerciseStartedRef.current = false;
+    setUseMockMode((prev) => !prev);
+    if (workflow.state === 'SETUP_ERROR' || workflow.state === 'READY') {
+      dispatch({ type: 'RETRY_CAMERA_SETUP' });
+    }
   };
 
   const handleStartExercise = () => {
@@ -625,6 +808,23 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
   return (
     <Container maxWidth="md" className="px-0 py-2 flex flex-col gap-5">
       {(isMockDataPort || isMockController) && <DemoDataBanner pt={pt} />}
+      {storageVolatileWarning && (
+        <div data-testid="patient-storage-volatile-warning">
+          <Alert
+            tone="warning"
+            title={
+              activeLanguage === 'hi'
+                ? 'ब्राउज़र स्टोरेज पूर्ण — अस्थायी मेमोरी सक्रिय'
+                : 'Storage Quota Full — Volatile Memory Mode'
+            }
+            description={
+              activeLanguage === 'hi'
+                ? 'डिवाइस स्टोरेज भर जाने के कारण हालिया सत्र डेटा केवल वर्तमान सत्र की मेमोरी में सुरक्षित है और पेज रीलोड करने पर नहीं बचेगा।'
+                : 'Browser storage quota was exceeded. Recent records are held in memory only and will not survive a page reload.'
+            }
+          />
+        </div>
+      )}
 
       {(workflow.state === 'LANGUAGE' || workflow.state === 'WELCOME') && (
         <LanguageWelcomeScreen
@@ -702,6 +902,8 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
             onRetrySetup={() => void handleRetryCameraSetup()}
             onStopSetup={() => void freezeAndStopController('stop', 'user_stopped')}
             onBackToPlan={handleReturnToPlan}
+            canSwitchTrackingMode={!externalController}
+            onSwitchTrackingMode={handleSwitchTrackingMode}
             onDemoSimulate={handleDemoSetupSimulate}
           />
         )}

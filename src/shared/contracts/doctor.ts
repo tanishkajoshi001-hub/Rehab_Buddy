@@ -1,13 +1,13 @@
 /**
- * @fileoverview Canonical Doctor & Backend Workspace Contracts (Provisional v0.1).
- * @version 0.1.0-provisional
+ * @fileoverview Canonical Doctor & Backend Workspace Contracts.
+ * @version 1.1.0
  * @owner Person 2 (feature/backend-doctor-release) — Authoritative for validation and finalization.
  */
 
 import type { DoctorId, IsoTimestamp, PatientId } from './app';
 import type { PatientPlan, PatientSessionRecord } from './patient';
 
-/** Provisional summary DTO for clinician patient roster views (owned by Person 2). */
+/** Summary DTO for clinician patient roster views (owned by Person 2). */
 export interface DoctorPatientSummaryDTO {
   patientId: PatientId;
   displayName: string;
@@ -15,6 +15,7 @@ export interface DoctorPatientSummaryDTO {
   lastSessionAt: IsoTimestamp | null;
   adherencePercent: number | null;
   latestPainRating: number | null;
+  painAlertCount?: number;
 }
 
 /** Provisional DTO for assigning or modifying a patient's exercise plan (owned by Person 2). */
@@ -23,6 +24,32 @@ export interface DoctorPlanUpdateDTO {
   doctorId: DoctorId;
   plan: PatientPlan;
   updatedAt: IsoTimestamp;
+  operationId?: string;
+}
+
+export type DoctorPlanSaveOutcome =
+  | 'synced_cloud'
+  | 'saved_local_pending_sync'
+  | 'saved_offline_demo';
+
+export type DataPortErrorCode =
+  | 'UNAUTHORIZED'
+  | 'VALIDATION_FAILED'
+  | 'NETWORK_ERROR'
+  | 'DATABASE_ERROR'
+  | 'STORAGE_UNAVAILABLE';
+
+export interface DoctorPlanSaveResult {
+  outcome: DoctorPlanSaveOutcome;
+  durableStorage: boolean;
+  warningCode?: 'MEMORY_FALLBACK_VOLATILE' | 'PENDING_CLOUD_SYNC';
+}
+
+export interface PendingSyncFlushResult {
+  synced: number;
+  failedPermanent: number;
+  remaining: number;
+  lastErrorMessage?: string;
 }
 
 /**
@@ -30,7 +57,11 @@ export interface DoctorPlanUpdateDTO {
  * Implemented using Supabase + Row-Level Security in the final 20% stage.
  */
 export interface DoctorDataPort {
+  readonly isCloudConfigured?: boolean;
   listPatients(doctorId: DoctorId): Promise<DoctorPatientSummaryDTO[]>;
   getPatientSessions(patientId: PatientId): Promise<PatientSessionRecord[]>;
-  savePatientPlan(update: DoctorPlanUpdateDTO): Promise<void>;
+  getPatientPlan(patientId: PatientId): Promise<PatientPlan | null>;
+  savePatientPlan(update: DoctorPlanUpdateDTO): Promise<DoctorPlanSaveResult | void>;
+  flushPendingPlanSync?(doctorId?: DoctorId): Promise<PendingSyncFlushResult>;
+  getPendingPlanSyncIds?(): string[];
 }

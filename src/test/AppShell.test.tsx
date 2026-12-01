@@ -38,20 +38,19 @@ describe('App Shell Route Slots & Boundaries', () => {
     expect(screen.getByText(/Choose Your Language/i)).toBeInTheDocument();
     expect(screen.getByTestId('demo-data-banner')).toBeInTheDocument();
 
-    // Navigate to Doctor Reserved Slot
-    const doctorLink = screen.getByRole('link', { name: /Doctor \(Reserved\)/i });
+    // Navigate to Doctor Portal
+    const doctorLink = screen.getByRole('link', { name: /Doctor Portal/i });
     await act(async () => {
       fireEvent.click(doctorLink);
     });
-    expect(screen.getByText(/Doctor Workspace & Plan Management/i)).toBeInTheDocument();
-    expect(screen.getByText(/Person 2 \(Final 20%\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Clinician Rehabilitation Portal/i)).toBeInTheDocument();
 
-    // Return back to root camera tracking slot
-    const backBtn = screen.getByRole('button', { name: /Back to Camera Setup/i });
+    // Navigate back cleanly via Tracking Base link
+    const trackingLink = screen.getByRole('link', { name: /Tracking Base/i });
     await act(async () => {
-      fireEvent.click(backBtn);
+      fireEvent.click(trackingLink);
     });
-    expect(screen.getByRole('button', { name: /Start Camera/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Start Camera/i })).toBeInTheDocument();
   });
 
   it('renders NotFoundPage for unknown routes', async () => {

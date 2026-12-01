@@ -44,7 +44,7 @@ export const Header: React.FC<HeaderProps> = ({ language, onLanguageChange, t })
           <div className="flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1">
             <button
               onClick={() => onLanguageChange('en')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-all ${
+              className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-semibold transition-all ${
                 language === 'en'
                   ? 'bg-brand-500 text-slate-950 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
@@ -55,7 +55,7 @@ export const Header: React.FC<HeaderProps> = ({ language, onLanguageChange, t })
             </button>
             <button
               onClick={() => onLanguageChange('hi')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-all ${
+              className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-semibold transition-all ${
                 language === 'hi'
                   ? 'bg-brand-500 text-slate-950 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'

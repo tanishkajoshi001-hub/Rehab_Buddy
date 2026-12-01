@@ -1,10 +1,14 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { APP_ROUTES } from '../../shared/contracts';
 import { useAppShell } from '../providers/useAppShell';
 import { TrackingSlot } from '../slots/TrackingSlot';
-import { ReservedSlotPage } from '../slots/ReservedSlotPage';
-import { NotFoundPage } from '../boundaries/NotFoundPage';
 import { PatientExperiencePage } from '../../features/patient';
+import { NotFoundPage } from '../boundaries/NotFoundPage';
+import { LoadingFallback } from '../boundaries/LoadingFallback';
+
+const DoctorWorkspacePage = lazy(() =>
+  import('../../features/doctor').then((m) => ({ default: m.DoctorWorkspacePage }))
+);
 
 export const AppRouter: React.FC = () => {
   const { currentPath, navigate } = useAppShell();
@@ -29,18 +33,9 @@ export const AppRouter: React.FC = () => {
     currentPath.startsWith(`${APP_ROUTES.DOCTOR}/`)
   ) {
     return (
-      <ReservedSlotPage
-        slotTitle="Doctor Workspace & Plan Management"
-        routePath={APP_ROUTES.DOCTOR}
-        owner="Person 2 (Final 20%)"
-        branchName="feature/backend-doctor-release"
-        reservedPaths={[
-          'src/features/doctor/**',
-          'src/shared/adapters/** (production Supabase implementations)',
-          'supabase/**',
-        ]}
-        onReturnHome={() => navigate(APP_ROUTES.HOME)}
-      />
+      <Suspense fallback={<LoadingFallback />}>
+        <DoctorWorkspacePage />
+      </Suspense>
     );
   }
 
