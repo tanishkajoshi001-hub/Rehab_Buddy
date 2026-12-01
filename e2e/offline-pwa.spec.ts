@@ -38,20 +38,27 @@ test.describe('Offline PWA Precaching, Lazy Chunks & Privacy Exclusion', () => {
     expect(swInfo?.cachedUrls).toContain('/models/pose_landmarker_lite.task');
     expect(swInfo?.cachedUrls).toContain('/wasm/vision_wasm_internal.wasm');
 
-    // Privacy check: mock same-origin dynamic API & token-bearing requests MUST NOT be cached
-    await page.route('**/rest/v1/session_records', async (route) => {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
-    });
-    await page.route('**/api/private-patient**', async (route) => {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
-    });
+    // Privacy check: mock ALL sensitive API prefixes & token-bearing requests -> MUST NOT be cached
+    const sensitiveRoutes = [
+      '/rest/v1/session_records',
+      '/auth/v1/user',
+      '/storage/v1/object/avatars/1',
+      '/api/private-patient?token=secret123',
+      '/functions/v1/assign-plan',
+      '/realtime/v1/websocket',
+    ];
 
-    await page.evaluate(async () => {
-      await fetch('/rest/v1/session_records', {
-        headers: { Authorization: 'Bearer test-token' },
-      }).catch(() => undefined);
-      await fetch('/api/private-patient?token=secret123').catch(() => undefined);
-    });
+    for (const pathPattern of ['/rest/**', '/auth/**', '/storage/**', '/api/**', '/functions/**', '/realtime/**']) {
+      await page.route(`**${pathPattern}`, async (route) => {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+      });
+    }
+
+    await page.evaluate(async (urls) => {
+      for (const u of urls) {
+        await fetch(u, { headers: { Authorization: 'Bearer test-token' } }).catch(() => undefined);
+      }
+    }, sensitiveRoutes);
 
     const cachedAfterApiCalls = await page.evaluate(async () => {
       const keys = await caches.keys();
@@ -63,10 +70,12 @@ test.describe('Offline PWA Precaching, Lazy Chunks & Privacy Exclusion', () => {
       }
       return urls;
     });
-    expect(cachedAfterApiCalls.some((u) => u.includes('/rest/v1/session_records'))).toBe(false);
-    expect(cachedAfterApiCalls.some((u) => u.includes('/api/private-patient'))).toBe(false);
 
-    // Disconnect network completely -> verify cold reload on /, /patient, AND never-visited lazy /doctor
+    for (const prefix of ['/rest/', '/auth/', '/storage/', '/api/', '/functions/', '/realtime/']) {
+      expect(cachedAfterApiCalls.some((u) => u.includes(prefix))).toBe(false);
+    }
+
+    // Disconnect network completely -> verify cold reload on /patient AND never-visited lazy /doctor
     await context.setOffline(true);
 
     await page.goto('/patient');

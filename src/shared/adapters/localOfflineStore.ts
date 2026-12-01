@@ -349,6 +349,29 @@ export function listOfflineDoctorPatientSummaries(): DoctorPatientSummaryDTO[] {
   });
 }
 
+export function resetDemoOfflineBaseline(): StorageWriteResult {
+  const storage = resolveStorage();
+  const demoKeys = [STORAGE_KEYS.PLANS, STORAGE_KEYS.SESSIONS, STORAGE_KEYS.PATIENTS] as const;
+
+  // Safely clear only deterministic demo keys (never wipe auth, pending cloud queues, or user keys)
+  for (const key of demoKeys) {
+    memoryFallback.delete(key);
+    volatileFallbackKeys.delete(key);
+    try {
+      storage?.removeItem(key);
+    } catch {
+      // Ignore removal error and overwrite cleanly below
+    }
+  }
+
+  ensureSeededProfiles();
+  ensureSeededPlans();
+  ensureSeededSessions();
+  return {
+    durable: !demoKeys.some((k) => volatileFallbackKeys.has(k)),
+  };
+}
+
 export function resetOfflineStoreForTests(options?: {
   clearSeedProvider?: boolean;
   resetStorageOverride?: boolean;

@@ -156,7 +156,7 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-5 pb-24 sm:pb-6" data-testid="screen-p06-active-session">
+    <div className="flex flex-col gap-5 pb-4" data-testid="screen-p06-active-session">
       <Card className="flex flex-col gap-5">
         {/* Header: exercise name & prescribed goal */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -376,7 +376,7 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
         {/* Sticky/always-reachable P07 safety & session controls */}
         {!isSessionEnded ? (
           <div
-            className="fixed bottom-0 inset-x-0 z-40 sm:static bg-slate-950/95 sm:bg-transparent border-t border-slate-800 sm:border-t-0 p-3 sm:p-0"
+            className="sticky bottom-2 z-30 sm:static bg-slate-950/95 sm:bg-transparent border border-slate-700 sm:border-0 rounded-2xl sm:rounded-none shadow-xl sm:shadow-none p-3 sm:p-0 backdrop-blur-md"
             data-testid="p07-controls-bar"
           >
             <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3">

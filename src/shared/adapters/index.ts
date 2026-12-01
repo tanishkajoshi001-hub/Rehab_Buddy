@@ -46,6 +46,7 @@ export {
   clearPendingPlanSyncByOperationId,
   clearPendingPlanSyncForPatient,
   listOfflineDoctorPatientSummaries,
+  resetDemoOfflineBaseline,
   resetOfflineStoreForTests,
   type OfflineSeedConfig,
   type PendingPlanSyncEntry,

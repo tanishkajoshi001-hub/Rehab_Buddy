@@ -10,6 +10,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldAlert,
   Stethoscope,
@@ -32,6 +33,7 @@ import {
   getSupabaseClient,
   isOfflineStorageVolatile,
   isSupabaseConfigured,
+  resetDemoOfflineBaseline,
 } from '../../shared/adapters';
 import { Alert, Button, Card, Container, Input, Loading } from '../../shared/ui';
 import {
@@ -398,6 +400,29 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     }
   };
 
+  const handleResetDemoData = async () => {
+    if (cloudConfigured || authUserId) {
+      return;
+    }
+    setErrorMessage(null);
+    const res = resetDemoOfflineBaseline();
+    setStorageVolatileWarning(!res.durable || isOfflineStorageVolatile());
+    await refreshRoster();
+    if (selectedPatientId) {
+      const [sessions, plan] = await Promise.all([
+        activeDoctorPort.getPatientSessions(selectedPatientId),
+        activeDoctorPort.getPatientPlan(selectedPatientId),
+      ]);
+      setPatientSessions(sessions);
+      setEditablePlan(plan);
+    }
+    setSaveBanner({
+      outcome: 'saved_offline_demo',
+      durableStorage: res.durable,
+      message: 'Demo dataset restored to deterministic initial state (auth & cloud records untouched).',
+    });
+  };
+
   const selectedPatient =
     patients.find((p) => p.patientId === selectedPatientId) ?? null;
 
@@ -456,6 +481,17 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
           >
             Open Patient View
           </Button>
+          {!cloudConfigured && !authUserId && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void handleResetDemoData()}
+              data-testid="doctor-reset-demo-button"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset Demo Data</span>
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -700,7 +736,9 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                               <td className="px-3 py-2.5 whitespace-nowrap">
                                 {formatDateShort(rec.startedAt)}
                               </td>
-                              <td className="px-3 py-2.5">{rec.exerciseId}</td>
+                              <td className="px-3 py-2.5">
+                                {DEMO_EXERCISES[rec.exerciseId]?.name ?? rec.exerciseId}
+                              </td>
                               <td className="px-3 py-2.5 font-mono">
                                 {rec.repGoal !== null
                                   ? `${rec.repsCompleted}/${rec.repGoal} reps`
@@ -930,6 +968,7 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                                     type="number"
                                     min={1}
                                     max={120}
+                                    data-testid={`doctor-hold-seconds-${assignment.exerciseId}`}
                                     value={def.holdSeconds ?? 3}
                                     onChange={(e) => {
                                       const v = Math.max(1, Math.round(Number(e.target.value) || 1));
@@ -969,9 +1008,9 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-800">
                       <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                        <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>
                           {cloudConfigured
                             ? 'Changes sync directly to Supabase (or queue locally if offline).'
@@ -980,6 +1019,7 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                       </span>
                       <Button
                         size="lg"
+                        className="shrink-0 whitespace-nowrap"
                         disabled={savingPlan}
                         onClick={() => void handleSavePlan()}
                         data-testid="doctor-save-plan-button"

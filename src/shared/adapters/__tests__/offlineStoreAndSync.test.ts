@@ -12,6 +12,7 @@ import {
   queuePlanUpdateForCloudSync,
   queueSessionForCloudSync,
   registerOfflineSeedProvider,
+  resetDemoOfflineBaseline,
   resetOfflineStoreForTests,
   resetSupabaseClientForTests,
   saveOfflinePlan,
@@ -404,5 +405,23 @@ describe('Offline Store Resilience, QuotaExceededError & Supabase Error Handling
     const recoveredRes = await portAfterReload.flushPendingPlanSync('doc-real-1');
     expect(recoveredRes).toMatchObject({ synced: 1, failedPermanent: 0, remaining: 0 });
     expect(portAfterReload.getPendingPlanSyncIds()).toEqual([]);
+  });
+
+  it('safely restores deterministic demo baseline without removing Supabase auth tokens or unrelated keys', () => {
+    const { storage, backing } = makeMemoryStorage();
+    configureOfflineStorage(storage);
+
+    backing.set('sb-project-auth-token', '{"access_token":"keep-me"}');
+    const basePlan = getOfflinePlan(DEMO_PATIENT_ID)!;
+    saveOfflinePlan({ ...basePlan, painStopThreshold: 4 });
+    saveOfflineSession(makeSessionRecord('extra-demo-session'));
+    expect(listOfflineSessions(DEMO_PATIENT_ID)).toHaveLength(3);
+    expect(getOfflinePlan(DEMO_PATIENT_ID)?.painStopThreshold).toBe(4);
+
+    const resetResult = resetDemoOfflineBaseline();
+    expect(resetResult.durable).toBe(true);
+    expect(listOfflineSessions(DEMO_PATIENT_ID)).toHaveLength(2);
+    expect(getOfflinePlan(DEMO_PATIENT_ID)?.painStopThreshold).toBe(7);
+    expect(backing.get('sb-project-auth-token')).toBe('{"access_token":"keep-me"}');
   });
 });
