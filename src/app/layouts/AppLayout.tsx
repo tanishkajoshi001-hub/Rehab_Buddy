@@ -9,7 +9,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const navItems = [
     { label: 'Tracking Base (M1)', path: APP_ROUTES.HOME, matchPrefix: APP_ROUTES.TRACKING },
     { label: 'Patient Experience', path: APP_ROUTES.PATIENT, matchPrefix: APP_ROUTES.PATIENT },
-    { label: 'Doctor (Reserved)', path: APP_ROUTES.DOCTOR, matchPrefix: APP_ROUTES.DOCTOR },
+    { label: 'Doctor Portal', path: APP_ROUTES.DOCTOR, matchPrefix: APP_ROUTES.DOCTOR },
   ];
 
   const isRouteActive = (path: string, matchPrefix: string): boolean => {

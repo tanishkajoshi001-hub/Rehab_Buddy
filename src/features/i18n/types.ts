@@ -114,6 +114,9 @@ export interface PatientTranslations {
     backToPlanButton: string;
     videoAriaLabel: string;
     mockAdapterBadge: string;
+    liveCameraBadge: string;
+    useDemoSimulatorButton: string;
+    useLiveCameraButton: string;
     caregiverNoteTitle: string;
     caregiverNoteBody: string;
     checklistDistanceTitle: string;

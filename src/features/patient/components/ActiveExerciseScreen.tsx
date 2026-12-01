@@ -205,15 +205,17 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
         </div>
 
         {/* Mounted tracking surface + live controller counters */}
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-stretch">
-          <div className="lg:col-span-3 relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-start">
+          <div className="lg:col-span-3 w-full min-w-0 relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
             <video
               ref={videoRef}
               playsInline
               muted
               autoPlay
               aria-label={pt.p05.videoAriaLabel}
-              className="absolute inset-0 w-full h-full object-cover"
+              className={`absolute inset-0 w-full h-full object-cover ${
+                !isMockController ? 'scale-x-[-1]' : ''
+              }`}
             />
             <canvas
               ref={canvasRef}

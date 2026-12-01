@@ -1,11 +1,54 @@
 /**
- * @fileoverview Shared Adapter Seams (Interfaces Only at Startup).
- *
- * Ownership:
- * - Domain port interfaces (PatientDataPort, DoctorDataPort) live in `src/shared/contracts/`.
- * - Production Supabase adapters and local storage implementations are wired here by Person 2
- *   (and local offline mock/storage during Person 4's middle 30% work).
- * - Startup owner MUST NOT implement Supabase schemas, auth, or production data adapters.
+ * @fileoverview Shared Adapter Seams & Data Port Implementations (Person 2 Final Integration).
  */
 
-export type { PatientDataPort, DoctorDataPort } from '../contracts';
+export type {
+  PatientDataPort,
+  DoctorDataPort,
+  DoctorPlanSaveResult,
+  DoctorPlanSaveOutcome,
+  DataPortErrorCode,
+  PendingSyncFlushResult,
+} from '../contracts';
+
+export {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  resetSupabaseClientForTests,
+} from './supabaseClient';
+
+export {
+  DataPortError,
+  classifySupabaseError,
+  HybridPatientDataPort,
+  HybridDoctorDataPort,
+  DemoDoctorDataPort,
+  createPatientDataPort,
+  createDoctorDataPort,
+  createDemoDoctorDataPort,
+} from './rehabDataPorts';
+
+export {
+  registerOfflineSeedProvider,
+  configureOfflineStorage,
+  isOfflineStorageVolatile,
+  isKeyVolatile,
+  getOfflinePlan,
+  saveOfflinePlan,
+  listOfflineSessions,
+  saveOfflineSession,
+  queueSessionForCloudSync,
+  getPendingSyncSessionIds,
+  clearPendingSyncSessionId,
+  queuePlanUpdateForCloudSync,
+  getPendingPlanSyncEntries,
+  getPendingPlanSyncIds,
+  clearPendingPlanSyncByOperationId,
+  clearPendingPlanSyncForPatient,
+  listOfflineDoctorPatientSummaries,
+  resetOfflineStoreForTests,
+  type OfflineSeedConfig,
+  type PendingPlanSyncEntry,
+  type StorageWriteResult,
+  type StoredPatientProfile,
+} from './localOfflineStore';

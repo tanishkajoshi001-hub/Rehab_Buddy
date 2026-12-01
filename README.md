@@ -7,9 +7,11 @@
 
 ## Current Repository Stage
 
-This repository contains:
-1. **Verified Mission 01 Camera & Pose Foundation** (`src/features/camera/**`, `src/features/pose/**`) using local MediaPipe PoseLandmarker (`@mediapipe/tasks-vision`) assets (`public/models/` & `public/wasm/`).
-2. **Startup Foundation & Initial Handoff (First 20%)** (`foundation/startup`): Application shell, route slots (`/`, `/tracking`, `/patient` reserved, `/doctor` reserved), `v0.1` provisional shared contracts (`src/shared/contracts/`), semantic design tokens, reusable accessible UI primitives, ESLint + strict TypeScript + CI, and ownership documentation.
+All four engineering stages are integrated:
+1. **Startup Foundation (`foundation/startup`)**: App shell, lazy-loaded route slots (`/`, `/tracking`, `/workbench`, `/patient`, `/doctor`), `v1.0.0` shared contracts (`src/shared/contracts/`), design tokens, accessible UI primitives, CI, and Service Worker offline asset caching (`public/sw.js`).
+2. **Motion Intelligence (`feature/motion-engine`)**: Browser camera lifecycle (`src/features/camera/**`), local MediaPipe PoseLandmarker (`@mediapipe/tasks-vision` `0.10.35`, `public/models/`, `public/wasm/`), config-driven 2D joint-angle math, symmetric rep/hold finite state machine (`src/features/rehab-tracking/**`), and Motion Workbench (`/workbench`).
+3. **Patient Experience (`feature/patient-experience`)**: Stateful EN/HI patient workflow (`P01–P10`), camera vs. derived-data consent separation, `0–10` VAS pain safety cutoff, SpeechSynthesis voice coach (`src/features/i18n/`), live/demo tracking bridge, and progress history (`src/features/progress/`).
+4. **Doctor Portal, Offline Store & Supabase Backend (`feature/backend-doctor-release`)**: Clinician workspace (`/doctor`) for reviewing adherence/pain alerts and prescribing ROM targets, offline-first `localStorage` persistence + sync queue, and optional Supabase Auth/Postgres/RLS integration (`supabase/migrations/`).
 
 ---
 
@@ -27,8 +29,12 @@ This repository contains:
 # 1. Install dependencies reproducibly from package-lock.json
 npm ci
 
-# 2. Optional: copy public environment template
+# 2. Optional: configure Supabase Auth/DB (omit for offline-first & demo mode)
 cp .env.example .env.local
+# Apply both migrations in order to your Supabase project:
+#   supabase/migrations/202612010001_initial_rehabbuddy_schema.sql
+#   supabase/migrations/202612010002_harden_role_and_assignment_rls.sql
+# See supabase/README.md for trusted clinician provisioning and RLS tests (supabase/tests/rls_authorization.test.sql)
 
 # 3. Start local development server (http://localhost:3000)
 npm run dev
@@ -52,7 +58,9 @@ npm run dev
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Stack, module map, dependency direction, routing, and contracts.
 - **[MODULE_OWNERSHIP.md](MODULE_OWNERSHIP.md)** — Four-owner boundaries, branches, and exact Person 3 takeover file list.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Branch workflow, PR checklist, and local hardware camera verification procedure.
-- **[docs/contracts/README.md](docs/contracts/README.md)** — Canonical `v0.1` provisional contracts and change process.
+- **[docs/contracts/README.md](docs/contracts/README.md)** — Canonical shared contracts and change process.
+- **[docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)** — 3-minute hackathon demo runbook & camera recovery guide.
+- **[supabase/README.md](supabase/README.md)** — RLS hardening, administrative doctor provisioning, and pgTAP security tests.
 - **[docs/PRD_SUMMARY.md](docs/PRD_SUMMARY.md)** — Product requirements synthesis.
 - **[docs/EXERCISES_SPEC.md](docs/EXERCISES_SPEC.md)** — Biomechanics & exercise config reference.
 

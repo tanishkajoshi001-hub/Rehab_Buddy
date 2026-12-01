@@ -74,12 +74,40 @@ export const ELBOW_ISOMETRIC_HOLD: ExerciseDefinition = {
 };
 
 /**
+ * 3. Elbow Gentle Flexion (Low-ROM Demo Repetition Mode)
+ * Config-driven demo using shoulder-elbow-wrist triplet (160° -> 90° -> 160°),
+ * keeping the entire 3-exercise MVP catalog scoped to Elbow & Forearm rehabilitation.
+ */
+export const ELBOW_GENTLE_FLEXION_REP: ExerciseDefinition = {
+  id: 'elbow_gentle_flexion_rep',
+  name: 'Elbow Gentle Flexion (Low-ROM Demo)',
+  bodyRegion: 'upper_limb',
+  side: 'left',
+  mode: 'rep',
+  angle: {
+    proximal: 'LEFT_SHOULDER',
+    vertex: 'LEFT_ELBOW',
+    distal: 'LEFT_WRIST',
+    startRangeDeg: [145, 180],
+    targetRangeDeg: [80, 105],
+    toleranceDeg: 10,
+  },
+  repGoal: 8,
+  holdSeconds: null,
+  minLandmarkVisibility: 0.65,
+  targetEntryDwellMs: 200,
+  maxTrackingGapMs: 1000,
+  clinicianReviewStatus: 'demo_unvalidated',
+};
+
+/**
  * Exercise Catalog Registry.
  * Configuration-driven: adding new exercises does NOT require modifying evaluator code.
  */
 export const DEMO_EXERCISES: Record<string, ExerciseDefinition> = {
   elbow_flexion_extension_rep: ELBOW_FLEXION_EXTENSION_REP,
   elbow_isometric_hold: ELBOW_ISOMETRIC_HOLD,
+  elbow_gentle_flexion_rep: ELBOW_GENTLE_FLEXION_REP,
 };
 
 export const EXERCISE_CATALOG: ExerciseDefinition[] = Object.values(DEMO_EXERCISES);

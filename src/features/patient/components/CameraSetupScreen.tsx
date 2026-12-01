@@ -31,6 +31,8 @@ export interface CameraSetupScreenProps {
   onRetrySetup: () => void;
   onStopSetup: () => void;
   onBackToPlan: () => void;
+  canSwitchTrackingMode?: boolean;
+  onSwitchTrackingMode?: () => void;
   onDemoSimulate?: (scenario: 'no_person' | 'low_confidence' | 'ready' | 'error') => void;
 }
 
@@ -49,6 +51,8 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
   onRetrySetup,
   onStopSetup,
   onBackToPlan,
+  canSwitchTrackingMode = false,
+  onSwitchTrackingMode,
   onDemoSimulate,
 }) => {
   const exerciseCopy = pt.exercises[selectedExercise.instructionKey];
@@ -144,9 +148,13 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
             <span className="text-xs font-semibold uppercase tracking-wider text-brand-300">
               {pt.p05.stepBadge}
             </span>
-            {isMockController && (
+            {isMockController ? (
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950/70 text-amber-200 border border-amber-700/70">
                 {pt.p05.mockAdapterBadge}
+              </span>
+            ) : (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/70 text-emerald-200 border border-emerald-700/70">
+                {pt.p05.liveCameraBadge}
               </span>
             )}
           </div>
@@ -163,29 +171,33 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
             muted
             autoPlay
             aria-label={pt.p05.videoAriaLabel}
-            className="absolute inset-0 w-full h-full object-cover"
+            className={`absolute inset-0 w-full h-full object-cover ${
+              !isMockController ? 'scale-x-[-1]' : ''
+            }`}
           />
           <canvas
             ref={canvasRef}
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover pointer-events-none z-10"
           />
-          <div className="relative z-20 flex flex-col items-center gap-3 p-6 text-center max-w-md">
-            <div className="w-14 h-14 rounded-2xl bg-slate-900/90 border border-slate-700 flex items-center justify-center text-brand-400">
-              {mode === 'SETUP_ERROR' || snapshot.status === 'error' ? (
-                <AlertCircle className="w-7 h-7 text-rose-400" aria-hidden="true" />
-              ) : isTrackingReady ? (
-                <CheckCircle2 className="w-7 h-7 text-emerald-400" aria-hidden="true" />
-              ) : snapshot.status === 'initializing' ? (
-                <RefreshCw className="w-7 h-7 text-brand-400 animate-spin" aria-hidden="true" />
-              ) : (
-                <Camera className="w-7 h-7" aria-hidden="true" />
-              )}
+          {(!setupStarted || isMockController || mode === 'SETUP_ERROR') && (
+            <div className="relative z-20 flex flex-col items-center gap-3 p-6 text-center max-w-md">
+              <div className="w-14 h-14 rounded-2xl bg-slate-900/90 border border-slate-700 flex items-center justify-center text-brand-400">
+                {mode === 'SETUP_ERROR' || snapshot.status === 'error' ? (
+                  <AlertCircle className="w-7 h-7 text-rose-400" aria-hidden="true" />
+                ) : isTrackingReady ? (
+                  <CheckCircle2 className="w-7 h-7 text-emerald-400" aria-hidden="true" />
+                ) : snapshot.status === 'initializing' ? (
+                  <RefreshCw className="w-7 h-7 text-brand-400 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Camera className="w-7 h-7" aria-hidden="true" />
+                )}
+              </div>
+              <p className="text-sm font-semibold text-slate-100" data-testid="p05-surface-status">
+                {statusBanner.title}
+              </p>
             </div>
-            <p className="text-sm font-semibold text-slate-100" data-testid="p05-surface-status">
-              {statusBanner.title}
-            </p>
-          </div>
+          )}
         </div>
 
         <Alert
@@ -250,6 +262,18 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            {canSwitchTrackingMode && onSwitchTrackingMode && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onSwitchTrackingMode}
+                data-testid="p05-switch-tracking-mode"
+              >
+                {isMockController
+                  ? pt.p05.useLiveCameraButton
+                  : pt.p05.useDemoSimulatorButton}
+              </Button>
+            )}
             {mode === 'SETUP_ERROR' ? (
               <Button
                 size="lg"
