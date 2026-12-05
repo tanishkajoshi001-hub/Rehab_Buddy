@@ -221,6 +221,12 @@ export const backendClient = {
     });
   },
 
+  async deleteDoctorPatient(patientId: PatientId): Promise<{ deleted: boolean; patientId: string }> {
+    return apiFetch(`/doctor/patients/${encodeURIComponent(patientId)}`, {
+      method: 'DELETE',
+    });
+  },
+
   async getDoctorPatientSessions(patientId: PatientId): Promise<PatientSessionRecord[]> {
     return apiFetch(`/doctor/patients/${encodeURIComponent(patientId)}/sessions`);
   },
@@ -234,6 +240,29 @@ export const backendClient = {
       method: 'PUT',
       body: JSON.stringify(update),
     });
+  },
+
+  async getDoctorPatientMessage(
+    patientId: PatientId
+  ): Promise<{ patientId: string; message: string | null; updatedAt?: string | null }> {
+    return apiFetch(`/doctor/patients/${encodeURIComponent(patientId)}/message`);
+  },
+
+  async sendDoctorPatientMessage(
+    patientId: PatientId,
+    message: string
+  ): Promise<{ patientId: string; message: string | null; updatedAt?: string | null }> {
+    return apiFetch(`/doctor/patients/${encodeURIComponent(patientId)}/message`, {
+      method: 'PUT',
+      body: JSON.stringify({ message }),
+    });
+  },
+
+  async getPatientDoctorMessage(
+    patientId?: PatientId
+  ): Promise<{ patientId: string; message: string | null; updatedAt?: string | null }> {
+    const qs = patientId ? `?patientId=${encodeURIComponent(patientId)}` : '';
+    return apiFetch(`/patient/message${qs}`);
   },
 
   async startTrackingSession(
@@ -421,8 +450,9 @@ export const backendClient = {
     withAudio?: boolean;
   }): Promise<{
     transcript: string;
-    intent: 'adapt_range' | 'pain_stop' | 'pain_ok' | 'general';
+    intent: 'adapt_range' | 'pain_stop' | 'pain_ok' | 'ask_pain_rating' | 'general';
     replyText: string;
+    painRating?: number | null;
     adjustedTargetDeg: number | null;
     adjustedTargetRange: number[] | null;
     shouldStop: boolean;
@@ -434,5 +464,67 @@ export const backendClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async submitCoachVoiceAudio(payload: {
+    audioBlob: Blob;
+    sessionId?: string | null;
+    exerciseId: string;
+    currentAngleDeg?: number | null;
+    painStopThreshold: number;
+    language: 'en' | 'hi';
+    withAudio?: boolean;
+  }): Promise<{
+    transcript: string;
+    intent: 'adapt_range' | 'pain_stop' | 'pain_ok' | 'ask_pain_rating' | 'general';
+    replyText: string;
+    painRating?: number | null;
+    adjustedTargetDeg: number | null;
+    adjustedTargetRange: number[] | null;
+    shouldStop: boolean;
+    audioBase64: string | null;
+    contentType: string;
+    provider: 'gnani' | 'browser_fallback';
+  }> {
+    const baseUrl = getApiBaseUrl();
+    const token = getStoredAccessToken();
+    const formData = new FormData();
+    formData.append('audio', payload.audioBlob, 'speech.wav');
+    if (payload.sessionId) {
+      formData.append('sessionId', payload.sessionId);
+    }
+    formData.append('exerciseId', payload.exerciseId);
+    if (payload.currentAngleDeg !== null && payload.currentAngleDeg !== undefined) {
+      formData.append('currentAngleDeg', String(payload.currentAngleDeg));
+    }
+    formData.append('painStopThreshold', String(payload.painStopThreshold));
+    formData.append('language', payload.language);
+    formData.append('withAudio', String(payload.withAudio ?? true));
+
+    const headers = new Headers();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    const res = await fetch(`${baseUrl}/coach/voice-audio`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new BackendApiError(`Voice audio request failed (${res.status})`, res.status);
+    }
+    return (await res.json()) as {
+      transcript: string;
+      intent: 'adapt_range' | 'pain_stop' | 'pain_ok' | 'ask_pain_rating' | 'general';
+      replyText: string;
+      painRating?: number | null;
+      adjustedTargetDeg: number | null;
+      adjustedTargetRange: number[] | null;
+      shouldStop: boolean;
+      audioBase64: string | null;
+      contentType: string;
+      provider: 'gnani' | 'browser_fallback';
+    };
   },
 };

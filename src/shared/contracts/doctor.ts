@@ -77,6 +77,7 @@ export interface DoctorDataPort {
   getPatientPlan(patientId: PatientId): Promise<PatientPlan | null>;
   savePatientPlan(update: DoctorPlanUpdateDTO): Promise<DoctorPlanSaveResult | void>;
   addPatient?(input: CreatePatientInput): Promise<DoctorPatientSummaryDTO>;
+  deletePatient?(patientId: PatientId): Promise<void>;
   flushPendingPlanSync?(doctorId?: DoctorId): Promise<PendingSyncFlushResult>;
   getPendingPlanSyncIds?(): string[];
 }

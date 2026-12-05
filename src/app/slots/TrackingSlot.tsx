@@ -18,8 +18,9 @@ import { useAppShell } from '../providers/useAppShell';
 import {
   playCelebrationMusic,
   playCoachAudio,
-  startContinuousVoiceListener,
+  startContinuousGnaniVoiceListener,
   stopCoachAudio,
+  unlockCoachAudio,
 } from '../../features/i18n/elevenLabsCoach';
 import { CheckCircle2, HeartPulse, Mic, Sparkles, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 
@@ -42,12 +43,22 @@ export const TrackingSlot: React.FC = () => {
   const [autoCompleted, setAutoCompleted] = useState<boolean>(false);
   const [showCompletionPopup, setShowCompletionPopup] = useState<boolean>(false);
   const [painInputText, setPainInputText] = useState<string>('');
+  const [latestPainRating, setLatestPainRating] = useState<number | null>(null);
+  const [showPainBeforeModal, setShowPainBeforeModal] = useState<boolean>(false);
+  const [painBeforeRating, setPainBeforeRating] = useState<number | null>(null);
+  const [painAfterRating, setPainAfterRating] = useState<number | null>(null);
   const [adaptedTargetRange, setAdaptedTargetRange] = useState<[number, number] | null>(null);
 
   const introSpokenRef = useRef<boolean>(false);
   const prefetchedIntroRef = useRef<{ text: string; audioBase64: string | null } | null>(null);
   const lastFeedbackAtRef = useRef<number>(0);
   const completionHandledRef = useRef<boolean>(false);
+  const sessionSavedRef = useRef<boolean>(false);
+  const completedRepsRef = useRef<{ reps: number; holdMs: number; holdGoalMs: number | null }>({
+    reps: 0,
+    holdMs: 0,
+    holdGoalMs: null,
+  });
   const sessionStartedAtRef = useRef<string>(new Date().toISOString());
   const latestAngleRef = useRef<number | null>(null);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>(() => {
@@ -223,38 +234,53 @@ export const TrackingSlot: React.FC = () => {
     latestAngleRef.current = latestSnapshot?.angleDeg ?? null;
   }, [latestSnapshot?.angleDeg]);
 
-  // Hands-free continuous voice listener active in background until reps are completed
+  // Hands-free two-way Gnani STT + Gemini + Gnani TTS voice loop while camera is active
   useEffect(() => {
     if (cameraState !== 'active' || autoCompleted) return;
-    const stopListener = startContinuousVoiceListener(language, (spokenText) => {
-      void backendClient
-        .submitCoachVoiceTurn({
-          transcript: spokenText,
-          sessionId: backendClient.getLastTrackingSessionId(),
-          exerciseId: activeDefinition.id,
-          currentAngleDeg: latestAngleRef.current,
-          painStopThreshold,
-          language,
-          withAudio: !voiceMuted,
-        })
-        .then((res) => {
-          setCoachMessage(`"${res.transcript}" — ${res.replyText}`);
-          if (res.intent === 'adapt_range' && res.adjustedTargetRange?.length === 2) {
-            setAdaptedTargetRange([
-              res.adjustedTargetRange[0],
-              res.adjustedTargetRange[1],
-            ]);
-          }
-          if (!voiceMuted) {
-            void playCoachAudio(res.audioBase64, res.replyText, language);
-          }
-          if (res.shouldStop) {
-            setPainStoppedSession(true);
-            stopCamera();
-          }
-        })
-        .catch(() => {});
-    });
+    let inFlight = false;
+    const stopListener = startContinuousGnaniVoiceListener(
+      (wavBlob) => {
+        if (inFlight) return;
+        inFlight = true;
+        void backendClient
+          .submitCoachVoiceAudio({
+            audioBlob: wavBlob,
+            sessionId: backendClient.getLastTrackingSessionId(),
+            exerciseId: activeDefinition.id,
+            currentAngleDeg: latestAngleRef.current,
+            painStopThreshold,
+            language,
+            withAudio: !voiceMuted,
+          })
+          .then((res) => {
+            if (!res.transcript || !res.replyText) return;
+            setCoachMessage(`"${res.transcript}" — ${res.replyText}`);
+            if (typeof res.painRating === 'number') {
+              setLatestPainRating(res.painRating);
+            }
+            if (res.intent === 'adapt_range' && res.adjustedTargetRange?.length === 2) {
+              setAdaptedTargetRange([
+                res.adjustedTargetRange[0],
+                res.adjustedTargetRange[1],
+              ]);
+            }
+            if (!voiceMuted) {
+              void playCoachAudio(res.audioBase64, res.replyText, language, res.contentType);
+            }
+            if (res.shouldStop) {
+              setPainStoppedSession(true);
+              stopCamera();
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            inFlight = false;
+          });
+      },
+      (micErr) => {
+        setCoachMessage(`Microphone access needed for two-way voice: ${micErr}`);
+      }
+    );
     return () => {
       stopListener();
     };
@@ -272,7 +298,14 @@ export const TrackingSlot: React.FC = () => {
 
     if (goalReached && !completionHandledRef.current) {
       completionHandledRef.current = true;
+      sessionSavedRef.current = false;
+      completedRepsRef.current = {
+        reps: latestSnapshot.repCount,
+        holdMs: latestSnapshot.holdElapsedMs,
+        holdGoalMs: latestSnapshot.holdGoalMs,
+      };
       setAutoCompleted(true);
+      setPainAfterRating(latestPainRating);
       setShowCompletionPopup(true);
       stopCamera();
       if (!voiceMuted) {
@@ -299,7 +332,6 @@ export const TrackingSlot: React.FC = () => {
         })
         .catch(() => {});
 
-      const port = createPatientDataPort();
       const nowIso = new Date().toISOString();
       const pid = authSession?.userId ?? 'demo-patient-001';
       try {
@@ -315,29 +347,6 @@ export const TrackingSlot: React.FC = () => {
       } catch {
         // ignore storage errors
       }
-      void port
-        .saveSession({
-          id: `sess_${Date.now()}`,
-          patientId: pid,
-          exerciseId: activeDefinition.id,
-          startedAt: sessionStartedAtRef.current,
-          endedAt: nowIso,
-          repsCompleted: latestSnapshot.repCount,
-          repGoal: activeDefinition.repGoal,
-          holdCompletedMs: latestSnapshot.holdElapsedMs,
-          holdGoalMs: latestSnapshot.holdGoalMs,
-          accuracyPercent: null,
-          painBefore: 2,
-          painAfter: 2,
-          derivedDataConsentGranted: true,
-          derivedDataConsentAt: nowIso,
-          stopReason: 'completed',
-          durationSeconds: Math.max(
-            1,
-            Math.round((Date.now() - new Date(sessionStartedAtRef.current).getTime()) / 1000)
-          ),
-        })
-        .catch(() => {});
       return;
     }
 
@@ -369,7 +378,7 @@ export const TrackingSlot: React.FC = () => {
         })
         .catch(() => {});
     }
-  }, [latestSnapshot, cameraState, activeDefinition, language, voiceMuted, authSession?.userId, stopCamera]);
+  }, [latestSnapshot, cameraState, activeDefinition, language, voiceMuted, latestPainRating, authSession?.userId, stopCamera]);
 
   useEffect(() => {
     return () => {
@@ -381,32 +390,73 @@ export const TrackingSlot: React.FC = () => {
     e.preventDefault();
     if (!painInputText.trim()) return;
     try {
-      const res = await backendClient.submitCoachPainCheck({
+      const res = await backendClient.submitCoachVoiceTurn({
         transcript: painInputText.trim(),
+        sessionId: backendClient.getLastTrackingSessionId(),
         exerciseId: activeDefinition.id,
+        currentAngleDeg: latestAngleRef.current,
         painStopThreshold,
         language,
         withAudio: !voiceMuted,
       });
-      setCoachMessage(res.replyText);
+      setCoachMessage(`"${res.transcript}" — ${res.replyText}`);
       setPainInputText('');
+      if (typeof res.painRating === 'number') {
+        setLatestPainRating(res.painRating);
+      }
+      if (res.intent === 'adapt_range' && res.adjustedTargetRange?.length === 2) {
+        setAdaptedTargetRange([res.adjustedTargetRange[0], res.adjustedTargetRange[1]]);
+      }
       if (!voiceMuted) {
-        void playCoachAudio(res.audioBase64, res.replyText, language);
+        void playCoachAudio(res.audioBase64, res.replyText, language, res.contentType);
       }
       if (res.shouldStop) {
         setPainStoppedSession(true);
         stopCamera();
       }
     } catch {
-      setCoachMessage('Unable to evaluate pain check.');
+      setCoachMessage('Unable to evaluate pain check. Make sure the backend server is restarted.');
     }
   };
 
-  const handleStart = () => {
+  const persistCompletedSession = (finalPainAfter: number) => {
+    if (sessionSavedRef.current) return;
+    sessionSavedRef.current = true;
+    const port = createPatientDataPort();
+    const nowIso = new Date().toISOString();
+    const pid = authSession?.userId ?? 'demo-patient-001';
+    void port
+      .saveSession({
+        id: `sess_${Date.now()}`,
+        patientId: pid,
+        exerciseId: activeDefinition.id,
+        startedAt: sessionStartedAtRef.current,
+        endedAt: nowIso,
+        repsCompleted: completedRepsRef.current.reps,
+        repGoal: activeDefinition.repGoal,
+        holdCompletedMs: completedRepsRef.current.holdMs,
+        holdGoalMs: completedRepsRef.current.holdGoalMs,
+        accuracyPercent: null,
+        painBefore: painBeforeRating ?? 0,
+        painAfter: finalPainAfter,
+        derivedDataConsentGranted: true,
+        derivedDataConsentAt: nowIso,
+        stopReason: 'completed',
+        durationSeconds: Math.max(
+          1,
+          Math.round((Date.now() - new Date(sessionStartedAtRef.current).getTime()) / 1000)
+        ),
+      })
+      .catch(() => {});
+  };
+
+  const launchCameraNow = () => {
+    unlockCoachAudio();
     dismissSetupTips();
     setAutoCompleted(false);
     setShowCompletionPopup(false);
     setPainStoppedSession(false);
+    setLatestPainRating(null);
     const cached = prefetchedIntroRef.current;
     if (cached && !voiceMuted && !introSpokenRef.current) {
       introSpokenRef.current = true;
@@ -416,6 +466,11 @@ export const TrackingSlot: React.FC = () => {
       void playCoachAudio(cached.audioBase64, cached.text, language);
     }
     startCamera(activeDeviceId || undefined);
+  };
+
+  const handleStart = () => {
+    setPainBeforeRating(0);
+    setShowPainBeforeModal(true);
   };
 
   const handleStop = () => {
@@ -456,7 +511,7 @@ export const TrackingSlot: React.FC = () => {
             type="button"
             onClick={() => {
               stopCamera();
-              navigate(`${APP_ROUTES.PATIENT}?tab=plan`);
+              navigate(APP_ROUTES.PATIENT);
             }}
             className="px-3.5 py-1.5 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F2F5F3] text-xs font-medium text-[#111C16] transition-colors"
           >
@@ -532,7 +587,7 @@ export const TrackingSlot: React.FC = () => {
                       type="button"
                       onClick={() => {
                         stopCamera();
-                        navigate(`${APP_ROUTES.PATIENT}?tab=plan`);
+                        navigate(APP_ROUTES.PATIENT);
                       }}
                       className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-xs font-semibold"
                     >
@@ -545,7 +600,7 @@ export const TrackingSlot: React.FC = () => {
                 <Alert
                   tone="danger"
                   title="Session Stopped for Your Safety"
-                  description="You reported pain above your safe threshold. Please rest and consult your doctor before resuming."
+                  description="Your pain is severe or above your safe limit. Please end the exercise now, rest, and talk to your doctor before resuming."
                 />
               )}
 
@@ -611,9 +666,14 @@ export const TrackingSlot: React.FC = () => {
                 </div>
 
                 {coachMessage && (
-                  <p className="text-xs text-[#111C16] bg-[#F7F9F8] border border-[#E5EAE7] rounded-lg p-2.5">
-                    {coachMessage}
-                  </p>
+                  <div className="text-xs text-[#111C16] bg-[#F7F9F8] border border-[#E5EAE7] rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span>{coachMessage}</span>
+                    {latestPainRating !== null && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">
+                        Pain Rated: {latestPainRating}/10
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 <form onSubmit={(e) => void handlePainTextSubmit(e)} className="flex items-center gap-2">
@@ -644,6 +704,96 @@ export const TrackingSlot: React.FC = () => {
             </div>
           </div>
         </section>
+
+        {showPainBeforeModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pain-before-title"
+            data-testid="pain-before-modal"
+          >
+            <div className="relative w-full max-w-md rounded-2xl bg-white border border-[#E5EAE7] shadow-2xl p-6 space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowPainBeforeModal(false)}
+                aria-label="Close pain check"
+                className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#146C43]">
+                  {language === 'hi' ? 'शुरू करने से पहले' : 'Before You Start'}
+                </div>
+                <h2 id="pain-before-title" className="text-lg font-bold text-[#111C16] mt-0.5">
+                  {language === 'hi'
+                    ? 'अभी आपका दर्द कितना है? (0–10)'
+                    : 'How much pain are you feeling right now? (0–10)'}
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-1">
+                  {language === 'hi'
+                    ? '0 = कोई दर्द नहीं, 10 = सबसे तेज़ दर्द'
+                    : '0 = No pain, 10 = Worst pain'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-6 gap-2">
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
+                  const selected = (painBeforeRating ?? 0) === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPainBeforeRating(val)}
+                      data-testid={`pain-before-btn-${val}`}
+                      className={`py-2 rounded-lg text-sm font-bold border transition-colors ${
+                        selected
+                          ? val >= painStopThreshold
+                            ? 'bg-red-600 text-white border-red-600'
+                            : 'bg-[#146C43] text-white border-[#146C43]'
+                          : 'bg-[#F7F9F8] text-[#111C16] border-[#D8E0DB] hover:bg-[#E6F4EC]'
+                      }`}
+                    >
+                      {val}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(painBeforeRating ?? 0) >= painStopThreshold && (
+                <Alert
+                  tone="danger"
+                  title="Pain Above Safe Limit"
+                  description={`Your pain (${painBeforeRating}/10) is at or above your doctor's stop threshold (${painStopThreshold}/10). Please rest and talk to your doctor before exercising.`}
+                />
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPainBeforeModal(false)}
+                  className="px-4 py-2 rounded-lg border border-[#D8E0DB] text-xs font-medium text-[#111C16]"
+                >
+                  {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={(painBeforeRating ?? 0) >= painStopThreshold}
+                  onClick={() => {
+                    setShowPainBeforeModal(false);
+                    launchCameraNow();
+                  }}
+                  data-testid="pain-before-confirm"
+                  className="px-5 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  {language === 'hi' ? 'अभ्यास शुरू करें' : 'Start Exercise'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {showCompletionPopup && (
           <div
@@ -698,25 +848,69 @@ export const TrackingSlot: React.FC = () => {
 
               <p className="mt-3 text-xs text-[#4B5563]">
                 {language === 'hi'
-                  ? 'आपका सत्र सुरक्षित हो गया है। अगले अभ्यास के लिए आज की योजना पर वापस जाएं।'
-                  : 'Great job! Your session has been saved automatically.'}
+                  ? 'अभ्यास के बाद अभी आपका दर्द कितना है? (0–10)'
+                  : 'How much pain are you feeling now after finishing? (0–10)'}
               </p>
 
-              <div className="mt-6 flex flex-col sm:flex-row gap-2.5 justify-center">
+              <div className="mt-2.5 grid grid-cols-6 gap-1.5" data-testid="pain-after-selector">
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
+                  const selected = painAfterRating === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPainAfterRating(val)}
+                      data-testid={`pain-after-btn-${val}`}
+                      className={`py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                        selected
+                          ? val >= painStopThreshold
+                            ? 'bg-red-600 text-white border-red-600'
+                            : 'bg-[#146C43] text-white border-[#146C43]'
+                          : 'bg-[#F7F9F8] text-[#111C16] border-[#D8E0DB] hover:bg-[#E6F4EC]'
+                      }`}
+                    >
+                      {val}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 flex items-center justify-center gap-3 text-xs font-semibold text-[#111C16]">
+                <span className="px-2.5 py-1 rounded-md bg-slate-100">
+                  Pain Before: {painBeforeRating ?? 0}/10
+                </span>
+                <span>→</span>
+                <span
+                  className={`px-2.5 py-1 rounded-md ${
+                    (painAfterRating ?? 0) >= painStopThreshold
+                      ? 'bg-red-100 text-red-700'
+                      : 'bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  Pain After: {painAfterRating !== null ? `${painAfterRating}/10` : 'Select 0–10'}
+                </span>
+              </div>
+
+              <div className="mt-5 flex flex-col sm:flex-row gap-2.5 justify-center">
                 <button
                   type="button"
                   onClick={() => {
+                    persistCompletedSession(painAfterRating ?? latestPainRating ?? painBeforeRating ?? 0);
                     setShowCompletionPopup(false);
                     stopCamera();
                     navigate(APP_ROUTES.PATIENT);
                   }}
+                  data-testid="pain-after-save-btn"
                   className="px-5 py-2.5 rounded-xl bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold shadow-sm"
                 >
-                  {language === 'hi' ? 'आज की योजना पर लौटें' : "Back to Today's Plan"}
+                  {language === 'hi' ? 'सेव करें और वापस जाएं' : "Save & Back to Today's Plan"}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowCompletionPopup(false)}
+                  onClick={() => {
+                    persistCompletedSession(painAfterRating ?? latestPainRating ?? painBeforeRating ?? 0);
+                    setShowCompletionPopup(false);
+                  }}
                   className="px-5 py-2.5 rounded-xl border border-[#D8E0DB] bg-white hover:bg-[#F7F9F8] text-sm font-medium text-[#111C16]"
                 >
                   {language === 'hi' ? 'बंद करें' : 'Close'}

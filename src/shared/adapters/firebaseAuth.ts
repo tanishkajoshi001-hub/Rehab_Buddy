@@ -5,6 +5,7 @@ import {
   loginLocalUser,
   registerLocalUser,
   setDemoAuthSession,
+  setStoredAuthSession,
 } from './localOfflineStore';
 
 const AUTH_SESSION_STORAGE_KEY = 'rehabbuddy_auth_session_v1';
@@ -19,6 +20,7 @@ export function isFirebaseClientConfigured(): boolean {
 }
 
 function persistAuthSession(session: AuthSession): void {
+  setStoredAuthSession(session);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(session));
@@ -133,4 +135,11 @@ export async function signInPatientWithCode(accessCode: string): Promise<AuthSes
 export function signOutBackend(): void {
   setStoredAccessToken(null);
   clearStoredAuthSession();
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
