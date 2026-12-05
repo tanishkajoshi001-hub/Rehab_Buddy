@@ -181,17 +181,15 @@ export function drawSkeleton(
       ctx.lineTo(end.x, end.y);
 
       if (activeBone) {
-        // Prominent highlighted active arm bone
-        ctx.lineWidth = 6;
+        // Balanced thin active arm line
+        ctx.lineWidth = 2.5;
         ctx.strokeStyle = theme.boneColor;
-        ctx.shadowColor = theme.boneGlowColor;
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = 0;
       } else {
-        // Regular body bone (slightly dimmed if an arm is active)
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = highlightArm ? 'rgba(148, 163, 184, 0.65)' : theme.boneColor;
-        ctx.shadowColor = highlightArm ? 'rgba(0, 0, 0, 0.2)' : theme.boneGlowColor;
-        ctx.shadowBlur = 6;
+        // Subtle body reference line
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = highlightArm ? 'rgba(148, 163, 184, 0.35)' : theme.boneColor;
+        ctx.shadowBlur = 0;
       }
 
       ctx.stroke();
@@ -221,7 +219,7 @@ export function drawSkeleton(
     const angle1 = Math.atan2(v1y, v1x);
     const angle2 = Math.atan2(v2y, v2x);
 
-    const arcRadius = Math.min(36, Math.max(20, Math.hypot(v1x, v1y) * 0.25));
+    const arcRadius = Math.min(24, Math.max(14, Math.hypot(v1x, v1y) * 0.18));
 
     ctx.beginPath();
     ctx.moveTo(elbowCoord.x, elbowCoord.y);
@@ -229,7 +227,7 @@ export function drawSkeleton(
     ctx.closePath();
     ctx.fillStyle = theme.boneGlowColor;
     ctx.fill();
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 1.5;
     ctx.strokeStyle = theme.boneColor;
     ctx.stroke();
     ctx.restore();
@@ -260,22 +258,15 @@ export function drawSkeleton(
     if (!pt.visible) continue;
 
     const isActiveJoint = index === shoulderIndex || index === elbowIndex || index === wristIndex;
-    const radius = isActiveJoint ? 8 : 5.5;
+    const radius = isActiveJoint ? 3.5 : 2.2;
 
-    // Outer glow ring
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, radius, 0, 2 * Math.PI);
-    ctx.fillStyle = isActiveJoint ? theme.jointFill : 'rgba(203, 213, 225, 0.8)';
+    ctx.fillStyle = isActiveJoint ? theme.jointFill : 'rgba(203, 213, 225, 0.75)';
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.2;
     ctx.strokeStyle = isActiveJoint ? theme.jointStroke : '#475569';
     ctx.stroke();
-
-    // Inner bright center dot
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, radius * 0.35, 0, 2 * Math.PI);
-    ctx.fillStyle = theme.jointCore;
-    ctx.fill();
   }
   ctx.restore();
 
@@ -288,17 +279,16 @@ export function drawSkeleton(
   ) {
     ctx.save();
     const angleText = `${Math.round(angleDeg)}°`;
-    ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const textWidth = ctx.measureText(angleText).width;
 
-    const paddingX = 10;
-    const paddingY = 6;
+    const paddingX = 8;
     const badgeW = textWidth + paddingX * 2;
-    const badgeH = 24 + paddingY;
+    const badgeH = 22;
 
     // Position badge offset from elbow
-    const badgeX = Math.min(width - badgeW - 10, Math.max(10, elbowCoord.x + 18));
-    const badgeY = Math.min(height - badgeH - 10, Math.max(10, elbowCoord.y - 18));
+    const badgeX = Math.min(width - badgeW - 8, Math.max(8, elbowCoord.x + 12));
+    const badgeY = Math.min(height - badgeH - 8, Math.max(8, elbowCoord.y - 12));
 
     // Pill background
     ctx.beginPath();

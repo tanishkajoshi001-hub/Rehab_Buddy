@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { SupportedLanguage } from '../../shared/contracts';
+import type { AuthSession, SupportedLanguage } from '../../shared/contracts';
 import type { LocalizedStrings } from '../../types/i18n';
 
 export interface AppShellContextValue {
@@ -8,6 +8,9 @@ export interface AppShellContextValue {
   t: LocalizedStrings;
   currentPath: string;
   navigate: (to: string) => void;
+  authSession: AuthSession | null;
+  setAuthSession: (session: AuthSession | null) => void;
+  logout: () => void;
 }
 
 export const AppShellContext = createContext<AppShellContextValue | null>(null);

@@ -140,16 +140,11 @@ export default defineConfig({
     port: 3000,
     host: true,
   },
-  optimizeDeps: {
-    exclude: ['@mediapipe/tasks-vision'],
-  },
   build: {
     rollupOptions: {
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom'],
-          'vendor-mediapipe': ['@mediapipe/tasks-vision'],
-          'vendor-supabase': ['@supabase/supabase-js'],
           'vendor-icons': ['lucide-react'],
         },
       },

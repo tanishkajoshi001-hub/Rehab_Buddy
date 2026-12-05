@@ -1,6 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { APP_ROUTES } from '../../shared/contracts';
 import { useAppShell } from '../providers/useAppShell';
+import { LandingPage } from '../slots/LandingPage';
+import { AuthPage } from '../slots/AuthPage';
 import { TrackingSlot } from '../slots/TrackingSlot';
 import { PatientExperiencePage } from '../../features/patient';
 import { NotFoundPage } from '../boundaries/NotFoundPage';
@@ -12,25 +14,33 @@ const DoctorWorkspacePage = lazy(() =>
 
 export const AppRouter: React.FC = () => {
   const { currentPath, navigate } = useAppShell();
+  const pathname = currentPath.split('?')[0] || '/';
+
+  if (pathname === APP_ROUTES.HOME) {
+    return <LandingPage />;
+  }
+
+  if (pathname === APP_ROUTES.AUTH) {
+    return <AuthPage />;
+  }
 
   if (
-    currentPath === APP_ROUTES.HOME ||
-    currentPath.startsWith(APP_ROUTES.TRACKING) ||
-    currentPath === APP_ROUTES.WORKBENCH
+    pathname.startsWith(APP_ROUTES.TRACKING) ||
+    pathname === APP_ROUTES.WORKBENCH
   ) {
     return <TrackingSlot />;
   }
 
   if (
-    currentPath === APP_ROUTES.PATIENT ||
-    currentPath.startsWith(`${APP_ROUTES.PATIENT}/`)
+    pathname === APP_ROUTES.PATIENT ||
+    pathname.startsWith(`${APP_ROUTES.PATIENT}/`)
   ) {
     return <PatientExperiencePage />;
   }
 
   if (
-    currentPath === APP_ROUTES.DOCTOR ||
-    currentPath.startsWith(`${APP_ROUTES.DOCTOR}/`)
+    pathname === APP_ROUTES.DOCTOR ||
+    pathname.startsWith(`${APP_ROUTES.DOCTOR}/`)
   ) {
     return (
       <Suspense fallback={<LoadingFallback />}>

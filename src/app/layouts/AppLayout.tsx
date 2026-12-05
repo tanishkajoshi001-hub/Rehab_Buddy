@@ -1,64 +1,66 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Header } from '../../components/layout/Header';
 import { APP_ROUTES } from '../../shared/contracts';
 import { useAppShell } from '../providers/useAppShell';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { language, setLanguage, t, currentPath, navigate } = useAppShell();
+  const { language, setLanguage, t, currentPath, navigate, authSession, logout } = useAppShell();
+  const [patientTab, setPatientTab] = useState<'home' | 'plan' | 'progress'>('home');
 
-  const navItems = [
-    { label: 'Tracking Base (M1)', path: APP_ROUTES.HOME, matchPrefix: APP_ROUTES.TRACKING },
-    { label: 'Patient Experience', path: APP_ROUTES.PATIENT, matchPrefix: APP_ROUTES.PATIENT },
-    { label: 'Doctor Portal', path: APP_ROUTES.DOCTOR, matchPrefix: APP_ROUTES.DOCTOR },
-  ];
+  useEffect(() => {
+    const onTabSync = (evt: Event) => {
+      const detail = (evt as CustomEvent<'home' | 'plan' | 'progress'>).detail;
+      if (detail === 'home' || detail === 'plan' || detail === 'progress') {
+        setPatientTab(detail);
+      }
+    };
+    window.addEventListener('rehabbuddy:patient-tab-sync', onTabSync);
+    return () => window.removeEventListener('rehabbuddy:patient-tab-sync', onTabSync);
+  }, []);
 
-  const isRouteActive = (path: string, matchPrefix: string): boolean => {
-    if (path === APP_ROUTES.HOME) {
-      return currentPath === '/' || currentPath.startsWith(APP_ROUTES.TRACKING);
-    }
-    return currentPath === path || currentPath.startsWith(`${matchPrefix}/`);
+  const isLandingPage = currentPath === APP_ROUTES.HOME;
+  const isDoctorRoute = currentPath.startsWith(APP_ROUTES.DOCTOR);
+
+  const handlePatientTabChange = (tab: 'home' | 'plan' | 'progress') => {
+    setPatientTab(tab);
+    window.dispatchEvent(new CustomEvent('rehabbuddy:patient-tab', { detail: tab }));
   };
 
+  if (isDoctorRoute) {
+    return (
+      <div className="min-h-screen bg-[#F7F9F8] text-[#111C16] flex flex-col font-sans">
+        {children}
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <Header language={language} onLanguageChange={setLanguage} t={t} />
+    <div className="min-h-screen bg-[#F7F9F8] text-[#111C16] flex flex-col font-sans">
+      <Header
+        language={language}
+        onLanguageChange={setLanguage}
+        t={t}
+        onLogoClick={() => navigate(APP_ROUTES.HOME)}
+        authSession={authSession}
+        onSignOut={() => {
+          logout();
+          navigate(APP_ROUTES.AUTH);
+        }}
+        currentPath={currentPath}
+        onNavigate={navigate}
+        patientTab={patientTab}
+        onPatientTabChange={handlePatientTabChange}
+      />
 
-      <nav
-        aria-label="Application route slots"
-        className="w-full border-b border-slate-900 bg-slate-950/70"
+      <main
+        className={
+          isLandingPage
+            ? 'flex-1 w-full flex flex-col'
+            : 'flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col'
+        }
       >
-        <div className="max-w-6xl mx-auto px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
-          {navItems.map((item) => {
-            const active = isRouteActive(item.path, item.matchPrefix);
-            return (
-              <a
-                key={item.path}
-                href={item.path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate(item.path);
-                }}
-                aria-current={active ? 'page' : undefined}
-                className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-medium inline-flex items-center whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
-                  active
-                    ? 'bg-slate-800 text-brand-300 border border-slate-700'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
-                }`}
-              >
-                {item.label}
-              </a>
-            );
-          })}
-        </div>
-      </nav>
-
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-4 flex flex-col">
         {children}
       </main>
-
-      <footer className="w-full border-t border-slate-900 bg-slate-950 py-4 text-center text-xs text-slate-500">
-        <p>RehabBuddy © {new Date().getFullYear()} • Privacy-First AI Rehabilitation Assistant</p>
-      </footer>
     </div>
   );
 };

@@ -35,6 +35,7 @@ export interface PatientPlan {
   planId: PlanId;
   assignedAt: IsoTimestamp;
   painStopThreshold: number;
+  durationDays?: number | null;
   assignedExercises: PatientExerciseAssignment[];
 }
 

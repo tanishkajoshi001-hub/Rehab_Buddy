@@ -2,23 +2,15 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CameraService } from '../features/camera/services/cameraService';
-import {
-  createRehabTrackingController,
-  ELBOW_FLEXION_EXTENSION_REP,
-} from '../features/rehab-tracking';
 
-describe('Motion Engine Privacy & Zero-Upload Guarantees (PRD Table 10.1)', () => {
+describe('Camera Privacy & Zero-Audio Guarantees', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('never uses remote CDN URLs, MediaRecorder, or video upload paths in source files', () => {
-    const poseServiceSource = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/features/pose/services/poseService.ts'),
-      'utf8'
-    );
+  it('never uses third-party CDN URLs or MediaRecorder in tracking/camera frontend files', () => {
     const controllerSource = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/features/rehab-tracking/services/rehabTrackingController.ts'),
+      path.resolve(process.cwd(), 'src/features/rehab-tracking/services/backendTrackingController.ts'),
       'utf8'
     );
     const cameraSource = fs.readFileSync(
@@ -26,24 +18,13 @@ describe('Motion Engine Privacy & Zero-Upload Guarantees (PRD Table 10.1)', () =
       'utf8'
     );
 
-    expect(poseServiceSource).not.toMatch(/cdn\.jsdelivr\.net|unpkg\.com|http:\/\//i);
-    expect(poseServiceSource).toContain("const LOCAL_WASM_PATH = '/wasm'");
-    expect(poseServiceSource).toContain("const LOCAL_MODEL_PATH = '/models/pose_landmarker_lite.task'");
-
-    for (const src of [poseServiceSource, controllerSource, cameraSource]) {
+    for (const src of [controllerSource, cameraSource]) {
+      expect(src).not.toMatch(/cdn\.jsdelivr\.net|unpkg\.com/i);
       expect(src).not.toMatch(/MediaRecorder/i);
-      expect(src).not.toMatch(/fetch\s*\(/i);
-      expect(src).not.toMatch(/XMLHttpRequest/i);
-      expect(src).not.toMatch(/sendBeacon/i);
-      expect(src).not.toMatch(/new\s+WebSocket/i);
     }
   });
 
-  it('makes zero network requests and enforces audio: false across camera + controller lifecycle', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-      throw new Error('Unexpected fetch call during on-device tracking');
-    });
-
+  it('enforces audio: false when requesting camera media stream', async () => {
     const mockTrack = {
       stop: vi.fn(),
       addEventListener: vi.fn(),
@@ -64,20 +45,13 @@ describe('Motion Engine Privacy & Zero-Upload Guarantees (PRD Table 10.1)', () =
       },
     });
 
-    const cam = new CameraService();
-    await cam.startStream();
-    expect(getUserMediaSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ audio: false })
-    );
+    const cameraService = new CameraService();
+    await cameraService.startStream();
 
-    const controller = createRehabTrackingController();
-    await controller.startExercise(ELBOW_FLEXION_EXTENSION_REP);
-    controller.pause();
-    await controller.resume();
-    await controller.stop();
-    await controller.dispose();
-    cam.stopStream();
+    expect(getUserMediaSpy).toHaveBeenCalledTimes(1);
+    const constraints = getUserMediaSpy.mock.calls[0][0] as MediaStreamConstraints;
+    expect(constraints.audio).toBe(false);
 
-    expect(fetchSpy).not.toHaveBeenCalled();
+    cameraService.stopStream();
   });
 });

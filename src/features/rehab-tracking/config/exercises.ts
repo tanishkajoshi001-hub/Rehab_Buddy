@@ -8,7 +8,7 @@
  * They DO NOT constitute medically approved or clinician-prescribed rehabilitation protocols.
  */
 
-import { ExerciseDefinition } from '../types';
+import { BodyRegion, ExerciseAngleConfig, ExerciseDefinition } from '../types';
 import { POSE_LANDMARKS } from '../../../types/pose';
 
 const SUPPORTED_LANDMARK_NAMES = new Set<string>([
@@ -118,6 +118,118 @@ export function getExerciseDefinition(id: string): ExerciseDefinition | undefine
 
 export function getAllExerciseDefinitions(): ExerciseDefinition[] {
   return Object.values(DEMO_EXERCISES);
+}
+
+export function inferBodyRegion(_name: string, _bodyPart = ''): BodyRegion {
+  return 'upper_limb';
+}
+
+export function inferExerciseAngleConfig(
+  name: string,
+  bodyPart = '',
+  side: 'left' | 'right' = 'left'
+): ExerciseAngleConfig {
+  const text = `${name} ${bodyPart}`.toLowerCase();
+  const resolvedSide = side === 'right' || text.includes('right') ? 'right' : 'left';
+  const p = resolvedSide === 'right' ? 'RIGHT_' : 'LEFT_';
+
+  if (text.includes('pendulum')) {
+    return {
+      proximal: `${p}HIP`,
+      vertex: `${p}SHOULDER`,
+      distal: `${p}WRIST`,
+      startRangeDeg: [0, 18],
+      targetRangeDeg: [22, 55],
+      toleranceDeg: 10,
+    };
+  }
+
+  if (text.includes('external rotation') || text.includes('internal rotation')) {
+    return {
+      proximal: `${p}SHOULDER`,
+      vertex: `${p}ELBOW`,
+      distal: `${p}WRIST`,
+      startRangeDeg: [60, 95],
+      targetRangeDeg: [115, 160],
+      toleranceDeg: 12,
+    };
+  }
+
+  if (
+    text.includes('shoulder') ||
+    text.includes('abduction') ||
+    text.includes('overhead') ||
+    text.includes('arm raise')
+  ) {
+    return {
+      proximal: `${p}HIP`,
+      vertex: `${p}SHOULDER`,
+      distal: `${p}ELBOW`,
+      startRangeDeg: [0, 35],
+      targetRangeDeg: [75, 125],
+      toleranceDeg: 15,
+    };
+  }
+
+  if (/(straight leg|hip flexion|leg raise|hip)/.test(text)) {
+    return {
+      proximal: `${p}SHOULDER`,
+      vertex: `${p}HIP`,
+      distal: `${p}KNEE`,
+      startRangeDeg: [155, 180],
+      targetRangeDeg: [95, 135],
+      toleranceDeg: 12,
+    };
+  }
+
+  if (/(knee|squat|lunge|quad)/.test(text)) {
+    return {
+      proximal: `${p}HIP`,
+      vertex: `${p}KNEE`,
+      distal: `${p}ANKLE`,
+      startRangeDeg: [155, 180],
+      targetRangeDeg: [70, 115],
+      toleranceDeg: 12,
+    };
+  }
+
+  if (/(ankle|calf|dorsiflexion|foot)/.test(text)) {
+    return {
+      proximal: `${p}KNEE`,
+      vertex: `${p}ANKLE`,
+      distal: `${p}FOOT_INDEX`,
+      startRangeDeg: [105, 135],
+      targetRangeDeg: [70, 92],
+      toleranceDeg: 10,
+    };
+  }
+
+  if (/(wrist|hand)/.test(text)) {
+    return {
+      proximal: `${p}ELBOW`,
+      vertex: `${p}WRIST`,
+      distal: `${p}INDEX`,
+      startRangeDeg: [155, 180],
+      targetRangeDeg: [110, 145],
+      toleranceDeg: 12,
+    };
+  }
+
+  if (text.includes('gentle') || text.includes('low-rom') || text.includes('low rom')) {
+    return {
+      ...ELBOW_GENTLE_FLEXION_REP.angle,
+      proximal: `${p}SHOULDER`,
+      vertex: `${p}ELBOW`,
+      distal: `${p}WRIST`,
+    };
+  }
+
+  return {
+    ...ELBOW_FLEXION_EXTENSION_REP.angle,
+    proximal: `${p}SHOULDER`,
+    vertex: `${p}ELBOW`,
+    distal: `${p}WRIST`,
+  };
 }
 
 /**

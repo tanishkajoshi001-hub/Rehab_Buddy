@@ -6,11 +6,7 @@ import {
   Camera,
   CheckCircle2,
   RefreshCw,
-  Ruler,
-  Smartphone,
   Square,
-  SunMedium,
-  Users,
 } from 'lucide-react';
 import type { PatientExerciseAssignment, TrackingSnapshot } from '../../../shared/contracts';
 import { Alert, Button, Card } from '../../../shared/ui';
@@ -122,24 +118,6 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
 
   const statusBanner = getStatusBanner();
 
-  const guidanceItems = [
-    {
-      icon: Ruler,
-      title: pt.p05.checklistDistanceTitle,
-      desc: pt.p05.checklistDistanceDesc,
-    },
-    {
-      icon: SunMedium,
-      title: pt.p05.checklistLightingTitle,
-      desc: pt.p05.checklistLightingDesc,
-    },
-    {
-      icon: Smartphone,
-      title: pt.p05.checklistStabilityTitle,
-      desc: pt.p05.checklistStabilityDesc,
-    },
-  ];
-
   return (
     <div className="flex flex-col gap-5" data-testid="screen-p05-camera-setup">
       <Card className="flex flex-col gap-5">
@@ -205,35 +183,6 @@ export const CameraSetupScreen: React.FC<CameraSetupScreenProps> = ({
           title={statusBanner.title}
           description={statusBanner.description}
         />
-
-        {/* Positioning checklist */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {guidanceItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.title}
-                className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 flex items-start gap-3"
-              >
-                <Icon className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-100">{item.title}</h3>
-                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">{item.desc}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 flex items-start gap-3">
-          <Users className="w-5 h-5 text-brand-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
-          <div>
-            <p className="text-sm font-semibold text-slate-100">{pt.p05.caregiverNoteTitle}</p>
-            <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-              {pt.p05.caregiverNoteBody}
-            </p>
-          </div>
-        </div>
 
         {/* Actions */}
         <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">

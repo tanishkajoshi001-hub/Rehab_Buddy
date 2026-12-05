@@ -16,6 +16,8 @@
  * 'insufficient_data', NEVER an incorrect posture result.
  */
 
+export type PoseDelegate = 'GPU' | 'CPU' | 'BACKEND';
+
 export const CLINICAL_VISIBILITY_THRESHOLD = 0.65;
 
 export interface NormalizedLandmark {

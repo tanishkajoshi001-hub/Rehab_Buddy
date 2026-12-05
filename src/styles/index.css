@@ -6,14 +6,14 @@
 
 @layer base {
   body {
-    @apply antialiased bg-slate-950 text-slate-100;
-    background-color: var(--rb-surface-canvas);
-    color: var(--rb-text-primary);
+    @apply antialiased bg-[#F7F9F8] text-[#111C16];
+    background-color: #f7f9f8;
+    color: #111c16;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   *:focus-visible {
-    outline: 2px solid var(--rb-focus-ring);
+    outline: 2px solid #146c43;
     outline-offset: 2px;
   }
 }

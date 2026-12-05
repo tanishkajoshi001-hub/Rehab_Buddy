@@ -12,14 +12,29 @@ export type {
 } from '../contracts';
 
 export {
-  getSupabaseClient,
-  isSupabaseConfigured,
-  resetSupabaseClientForTests,
-} from './supabaseClient';
+  backendClient,
+  getApiBaseUrl,
+  isBackendConfigured,
+  getStoredAccessToken,
+  setStoredAccessToken,
+  BackendApiError,
+  type TrackingFrameLandmark,
+  type TrackingFrameApiResponse,
+} from './backendClient';
+
+export {
+  isFirebaseClientConfigured,
+  signUpWithBackend,
+  signInWithBackend,
+  signInDemoWithBackend,
+  signInPatientWithCode,
+  signOutBackend,
+} from './firebaseAuth';
 
 export {
   DataPortError,
-  classifySupabaseError,
+  BackendPatientDataPort,
+  BackendDoctorDataPort,
   HybridPatientDataPort,
   HybridDoctorDataPort,
   DemoDoctorDataPort,
@@ -46,10 +61,17 @@ export {
   clearPendingPlanSyncByOperationId,
   clearPendingPlanSyncForPatient,
   listOfflineDoctorPatientSummaries,
+  addOfflinePatient,
+  getStoredAuthSession,
+  clearStoredAuthSession,
+  setDemoAuthSession,
+  registerLocalUser,
+  loginLocalUser,
   resetDemoOfflineBaseline,
   resetOfflineStoreForTests,
   type OfflineSeedConfig,
   type PendingPlanSyncEntry,
   type StorageWriteResult,
   type StoredPatientProfile,
+  type StoredLocalUser,
 } from './localOfflineStore';
