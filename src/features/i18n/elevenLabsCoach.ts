@@ -1,16 +1,43 @@
 import type { SupportedLanguage } from '../../shared/contracts';
-import { PatientVoiceCoach } from './voiceCoach';
 
 let activeAudio: HTMLAudioElement | null = null;
 let isAudioPlaying = false;
-const fallbackCoach = new PatientVoiceCoach();
+let audioWatchdogTimer: number | null = null;
+let playGeneration = 0;
+
+export function unlockCoachAudio(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const win = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const Ctx = win.AudioContext ?? win.webkitAudioContext;
+    if (Ctx) {
+      const ctx = new Ctx();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 250);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export function isCoachAudioPlaying(): boolean {
   return isAudioPlaying;
 }
 
 export function stopCoachAudio(): void {
+  playGeneration += 1;
   isAudioPlaying = false;
+  if (audioWatchdogTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(audioWatchdogTimer);
+    audioWatchdogTimer = null;
+  }
   if (activeAudio) {
     try {
       activeAudio.pause();
@@ -20,16 +47,23 @@ export function stopCoachAudio(): void {
     }
     activeAudio = null;
   }
-  fallbackCoach.cancel();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export async function playCoachAudio(
   audioBase64: string | null,
-  fallbackText: string,
-  language: SupportedLanguage,
+  _fallbackText: string,
+  _language: SupportedLanguage,
   contentType?: string
 ): Promise<void> {
   stopCoachAudio();
+  const gen = playGeneration;
   if (audioBase64 && typeof Audio !== 'undefined') {
     try {
       const mime =
@@ -37,23 +71,36 @@ export async function playCoachAudio(
       const audio = new Audio(`data:${mime};base64,${audioBase64}`);
       activeAudio = audio;
       isAudioPlaying = true;
+      if (typeof window !== 'undefined') {
+        audioWatchdogTimer = window.setTimeout(() => {
+          if (gen === playGeneration) {
+            isAudioPlaying = false;
+          }
+        }, 12000);
+      }
       audio.onended = () => {
+        if (gen !== playGeneration) return;
         isAudioPlaying = false;
+        if (audioWatchdogTimer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(audioWatchdogTimer);
+          audioWatchdogTimer = null;
+        }
       };
       audio.onerror = () => {
+        if (gen !== playGeneration) return;
         isAudioPlaying = false;
-        fallbackCoach.setLanguage(language);
-        fallbackCoach.speak(fallbackText, { forceReplay: true });
+        if (audioWatchdogTimer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(audioWatchdogTimer);
+          audioWatchdogTimer = null;
+        }
       };
       await audio.play();
-      return;
     } catch {
-      isAudioPlaying = false;
-      // Fall through to browser speechSynthesis
+      if (gen === playGeneration) {
+        isAudioPlaying = false;
+      }
     }
   }
-  fallbackCoach.setLanguage(language);
-  fallbackCoach.speak(fallbackText, { forceReplay: true });
 }
 
 export function isSpeechRecognitionSupported(): boolean {
@@ -327,4 +374,207 @@ export function playCelebrationMusic(): void {
   } catch {
     // Ignore audio context errors in restricted environments
   }
+}
+
+function encodeWav16kMono(chunks: Float32Array[], inputSampleRate: number): Blob {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const buffer = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(pos + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + outLen * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, outLen * 2, true);
+
+  let writePos = 44;
+  for (let i = 0; i < outLen; i += 1) {
+    const srcIdx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const sample = Math.max(-1, Math.min(1, merged[srcIdx]));
+    view.setInt16(writePos, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    writePos += 2;
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+/**
+ * Continuous hands-free microphone listener using Web Audio VAD + 16kHz WAV
+ * so spoken turns are transcribed directly by Gnani STT (two-way conversation).
+ */
+export function startContinuousGnaniVoiceListener(
+  onAudioClip: (wavBlob: Blob) => void,
+  onError?: (reason: string) => void
+): () => void {
+  if (
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices?.getUserMedia
+  ) {
+    return () => {};
+  }
+
+  const win = window as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  const Ctx = win.AudioContext ?? win.webkitAudioContext;
+  if (!Ctx) return () => {};
+
+  let stopped = false;
+  let stream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let sourceNode: MediaStreamAudioSourceNode | null = null;
+  let processorNode: ScriptProcessorNode | null = null;
+  let muteGain: GainNode | null = null;
+
+  let isSpeaking = false;
+  let activeChunks: Float32Array[] = [];
+  let preRoll: Float32Array[] = [];
+  let speechFrames = 0;
+  let silenceStartMs = 0;
+  let speechStartMs = 0;
+  let lastCoachPlayingAtMs = 0;
+
+  void navigator.mediaDevices
+    .getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    })
+    .then((micStream) => {
+      if (stopped) {
+        micStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = micStream;
+      audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+      sourceNode = audioCtx.createMediaStreamSource(micStream);
+      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      muteGain = audioCtx.createGain();
+      muteGain.gain.value = 0;
+
+      const sampleRate = audioCtx.sampleRate || 48000;
+
+      processorNode.onaudioprocess = (ev) => {
+        if (stopped) return;
+        const now = performance.now();
+        if (isCoachAudioPlaying()) {
+          lastCoachPlayingAtMs = now;
+          isSpeaking = false;
+          activeChunks = [];
+          preRoll = [];
+          speechFrames = 0;
+          return;
+        }
+        if (now - lastCoachPlayingAtMs < 350) {
+          return;
+        }
+
+        const input = ev.inputBuffer.getChannelData(0);
+        let sumSq = 0;
+        for (let i = 0; i < input.length; i += 1) {
+          sumSq += input[i] * input[i];
+        }
+        const rms = Math.sqrt(sumSq / input.length);
+        const copy = new Float32Array(input);
+
+        if (!isSpeaking) {
+          preRoll.push(copy);
+          if (preRoll.length > 2) preRoll.shift();
+          if (rms > 0.016) {
+            speechFrames += 1;
+            if (speechFrames >= 2) {
+              isSpeaking = true;
+              speechStartMs = now;
+              silenceStartMs = 0;
+              activeChunks = [...preRoll];
+              preRoll = [];
+            }
+          } else {
+            speechFrames = 0;
+          }
+        } else {
+          activeChunks.push(copy);
+          if (rms <= 0.013) {
+            if (silenceStartMs === 0) silenceStartMs = now;
+          } else {
+            silenceStartMs = 0;
+          }
+
+          const spokeLongEnough = now - speechStartMs >= 450;
+          const silenceFinished = silenceStartMs > 0 && now - silenceStartMs >= 800;
+          const maxReached = now - speechStartMs >= 5500;
+
+          if ((spokeLongEnough && silenceFinished) || maxReached) {
+            const chunksToEncode = activeChunks;
+            isSpeaking = false;
+            activeChunks = [];
+            speechFrames = 0;
+            silenceStartMs = 0;
+            if (chunksToEncode.length > 0) {
+              const wav = encodeWav16kMono(chunksToEncode, sampleRate);
+              onAudioClip(wav);
+            }
+          }
+        }
+      };
+
+      sourceNode.connect(processorNode);
+      processorNode.connect(muteGain);
+      muteGain.connect(audioCtx.destination);
+    })
+    .catch((err: unknown) => {
+      if (!stopped && onError) {
+        const msg = err instanceof Error ? err.message : 'Microphone permission denied';
+        onError(msg);
+      }
+    });
+
+  return () => {
+    stopped = true;
+    try {
+      processorNode?.disconnect();
+      sourceNode?.disconnect();
+      muteGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    if (audioCtx) {
+      void audioCtx.close().catch(() => {});
+    }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+  };
 }

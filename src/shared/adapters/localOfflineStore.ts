@@ -426,6 +426,14 @@ export function addOfflinePatient(input: CreatePatientInput): DoctorPatientSumma
   };
 }
 
+export function deleteOfflinePatient(patientId: string): void {
+  const profiles = ensureSeededProfiles().filter((p) => p.patientId !== patientId);
+  writeJson(STORAGE_KEYS.PATIENTS, profiles);
+  const plans = ensureSeededPlans();
+  delete plans[patientId];
+  writeJson(STORAGE_KEYS.PLANS, plans);
+}
+
 export interface StoredLocalUser {
   userId: string;
   displayName: string;
@@ -438,6 +446,10 @@ export interface StoredLocalUser {
 export function getStoredAuthSession(): AuthSession | null {
   const read = readJson<AuthSession>(STORAGE_KEYS.AUTH_SESSION);
   return read.value ?? null;
+}
+
+export function setStoredAuthSession(session: AuthSession): void {
+  writeJson(STORAGE_KEYS.AUTH_SESSION, session);
 }
 
 export function clearStoredAuthSession(): void {

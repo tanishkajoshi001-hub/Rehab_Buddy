@@ -29,6 +29,7 @@ import {
   getPendingSyncSessionIds,
   listOfflineDoctorPatientSummaries,
   addOfflinePatient,
+  deleteOfflinePatient,
   listOfflineSessions,
   queuePlanUpdateForCloudSync,
   queueSessionForCloudSync,
@@ -182,6 +183,10 @@ export class DemoDoctorDataPort implements DoctorDataPort {
   public async addPatient(input: CreatePatientInput): Promise<DoctorPatientSummaryDTO> {
     return addOfflinePatient(input);
   }
+
+  public async deletePatient(patientId: PatientId): Promise<void> {
+    deleteOfflinePatient(patientId);
+  }
 }
 
 export class HybridDoctorDataPort implements DoctorDataPort {
@@ -295,6 +300,10 @@ export class HybridDoctorDataPort implements DoctorDataPort {
   public async addPatient(input: CreatePatientInput): Promise<DoctorPatientSummaryDTO> {
     return addOfflinePatient(input);
   }
+
+  public async deletePatient(patientId: PatientId): Promise<void> {
+    deleteOfflinePatient(patientId);
+  }
 }
 
 function isVitestRuntime(): boolean {
@@ -402,6 +411,18 @@ export class BackendDoctorDataPort implements DoctorDataPort {
       return await backendClient.addDoctorPatient(input);
     } catch {
       return this.fallback.addPatient(input);
+    }
+  }
+
+  public async deletePatient(patientId: PatientId): Promise<void> {
+    if (!this.isCloudConfigured) {
+      return this.fallback.deletePatient(patientId);
+    }
+    try {
+      await backendClient.deleteDoctorPatient(patientId);
+      deleteOfflinePatient(patientId);
+    } catch {
+      await this.fallback.deletePatient(patientId);
     }
   }
 }

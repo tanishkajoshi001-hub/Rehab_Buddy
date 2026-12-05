@@ -50,7 +50,6 @@ export const Header: React.FC<HeaderProps> = ({
               {(
                 [
                   { id: 'home', label: language === 'hi' ? 'होम' : 'Home' },
-                  { id: 'plan', label: language === 'hi' ? 'आज की योजना' : "Today's plan" },
                   { id: 'progress', label: language === 'hi' ? 'प्रगति' : 'Progress' },
                 ] as const
               ).map((tab) => {

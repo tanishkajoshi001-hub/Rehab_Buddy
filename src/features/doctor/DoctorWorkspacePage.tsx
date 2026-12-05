@@ -22,6 +22,7 @@ import {
   addOfflinePatient,
   backendClient,
   createDoctorDataPort,
+  deleteOfflinePatient,
   resetDemoOfflineBaseline,
 } from '../../shared/adapters';
 import { Alert } from '../../shared/ui';
@@ -129,8 +130,11 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
   const [newPatientDays, setNewPatientDays] = useState<number>(14);
   const [newPatientExercises, setNewPatientExercises] = useState<
     Array<{ exerciseId: string; repGoal: number }>
-  >([{ exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 }]);
+  >([{ exerciseId: 'elbow_gentle_flexion_rep', repGoal: 10 }]);
   const [addingPatient, setAddingPatient] = useState<boolean>(false);
+  const [showMessageComposer, setShowMessageComposer] = useState<boolean>(false);
+  const [doctorMessageDraft, setDoctorMessageDraft] = useState<string>('');
+  const [sendingMessage, setSendingMessage] = useState<boolean>(false);
   const [uploadedExercises, setUploadedExercises] = useState<
     Array<{ exerciseId: string; bodyPart: string; name: string; videoUrl: string | null }>
   >([]);
@@ -179,6 +183,8 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     if (!selectedPatientId) return;
     let cancelled = false;
     void Promise.resolve().then(async () => {
+      setSuggestionStatus('pending');
+      setShowMessageComposer(false);
       try {
         const [sessions, plan] = await Promise.all([
           activeDoctorPort.getPatientSessions(selectedPatientId),
@@ -195,6 +201,23 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
             assignedExercises: [],
           }
         );
+        if (cloudConfigured) {
+          void backendClient
+            .getDoctorPatientMessage(selectedPatientId)
+            .then((msgRes) => {
+              if (!cancelled) setDoctorMessageDraft(msgRes.message ?? '');
+            })
+            .catch(() => {
+              if (!cancelled) setDoctorMessageDraft('');
+            });
+        } else {
+          try {
+            const localMsg = window.localStorage.getItem(`rehabbuddy.doctorMessage.${selectedPatientId}`);
+            if (!cancelled) setDoctorMessageDraft(localMsg ?? '');
+          } catch {
+            if (!cancelled) setDoctorMessageDraft('');
+          }
+        }
       } catch (err) {
         if (!cancelled) {
           setErrorMessage(formatDataPortError(err, 'Unable to load patient details.'));
@@ -204,7 +227,7 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeDoctorPort, selectedPatientId]);
+  }, [activeDoctorPort, cloudConfigured, selectedPatientId]);
 
   const handleAddPatient = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,7 +263,9 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
       setNewPatientSide('left');
       setNewPatientEmail('');
       setNewPatientDays(14);
-      setNewPatientExercises([{ exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 }]);
+      setNewPatientExercises([
+        { exerciseId: uploadedExercises[0]?.exerciseId ?? 'elbow_gentle_flexion_rep', repGoal: 10 },
+      ]);
       if (created.accessCode) {
         setSaveBanner({
           outcome: 'synced_cloud',
@@ -449,18 +474,259 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     }
   };
 
-  const handleApproveAiSuggestion = () => {
-    if (editablePlan && editablePlan.assignedExercises.length > 0) {
-      const first = editablePlan.assignedExercises[0];
-      if (first.trackingDefinition.mode === 'rep') {
-        handleExerciseGoalChange(first.exerciseId, '12');
-      }
+  const aiSuggestion = useMemo(() => {
+    const assigned = editablePlan?.assignedExercises ?? [];
+    const existingIds = new Set(assigned.map((e) => e.exerciseId));
+
+    // Only suggest from existing exercises (uploaded library or remaining built-in catalog)
+    const existingCatalog = [
+      ...uploadedExercises.map((u) => ({
+        exerciseId: u.exerciseId,
+        name: u.name,
+        bodyPart: u.bodyPart,
+        videoUrl: u.videoUrl,
+      })),
+      ...Object.values(DEMO_EXERCISES)
+        .filter(
+          (ex) =>
+            ex.id !== 'elbow_flexion_extension_rep' &&
+            ex.id !== 'elbow_isometric_hold' &&
+            !uploadedExercises.some((u) => u.exerciseId === ex.id)
+        )
+        .map((ex) => ({
+          exerciseId: ex.id,
+          name: ex.name,
+          bodyPart: 'elbow',
+          videoUrl: null as string | null,
+        })),
+    ];
+
+    const latestSession = patientSessions[0] ?? null;
+    const latestPain = latestSession?.painAfter ?? null;
+    const accSamples = patientSessions
+      .map((s) => s.accuracyPercent)
+      .filter((v): v is number => typeof v === 'number');
+    const avgAcc = accSamples.length
+      ? Math.round(accSamples.reduce((a, b) => a + b, 0) / accSamples.length)
+      : null;
+
+    const firstRepEx = assigned.find((e) => e.trackingDefinition.mode === 'rep') ?? assigned[0] ?? null;
+
+    if (
+      firstRepEx &&
+      latestPain !== null &&
+      editablePlan &&
+      latestPain >= editablePlan.painStopThreshold &&
+      (firstRepEx.trackingDefinition.repGoal ?? 10) > 5
+    ) {
+      const reducedReps = Math.max(5, (firstRepEx.trackingDefinition.repGoal ?? 10) - 2);
+      return {
+        kind: 'update_reps' as const,
+        exerciseId: firstRepEx.exerciseId,
+        nextReps: reducedReps,
+        title: `Lower ${firstRepEx.displayName} to ${reducedReps} reps`,
+        reason: `Latest pain rating was ${latestPain}/10. Reducing reps keeps recovery safe.`,
+      };
     }
-    setSuggestionStatus('approved');
+
+    const unassignedExisting = existingCatalog.find((item) => !existingIds.has(item.exerciseId));
+    if (unassignedExisting && (assigned.length === 0 || (avgAcc !== null && avgAcc >= 85))) {
+      return {
+        kind: 'add_existing' as const,
+        exercise: unassignedExisting,
+        nextReps: 10,
+        title: `Add ${unassignedExisting.name} (10 reps)`,
+        reason:
+          avgAcc !== null
+            ? `Accuracy averaged ${avgAcc}% across ${patientSessions.length} session(s) with low pain. Ready to add this existing exercise.`
+            : 'Recommended from your existing exercise library to round out this patient’s plan.',
+      };
+    }
+
+    if (firstRepEx) {
+      const isHold = firstRepEx.trackingDefinition.mode === 'hold';
+      if (isHold) {
+        const nextHold = Math.min(30, (firstRepEx.trackingDefinition.holdSeconds ?? 3) + 2);
+        return {
+          kind: 'update_hold' as const,
+          exerciseId: firstRepEx.exerciseId,
+          nextHold,
+          title: `Increase ${firstRepEx.displayName} hold to ${nextHold}s`,
+          reason:
+            avgAcc !== null
+              ? `Accuracy averaged ${avgAcc}% over ${patientSessions.length} session(s). Needs your approval before the patient sees it.`
+              : 'Gradual hold progression for this existing exercise. Needs your approval before the patient sees it.',
+        };
+      }
+      const nextReps = Math.min(25, (firstRepEx.trackingDefinition.repGoal ?? 10) + 2);
+      return {
+        kind: 'update_reps' as const,
+        exerciseId: firstRepEx.exerciseId,
+        nextReps,
+        title: `Raise ${firstRepEx.displayName} to ${nextReps} reps`,
+        reason:
+          avgAcc !== null
+            ? `Accuracy averaged ${avgAcc}% across ${patientSessions.length} session(s) and pain is low. Needs your approval before the patient sees it.`
+            : 'Progressive rep increase on this existing exercise. Needs your approval before the patient sees it.',
+      };
+    }
+
+    return null;
+  }, [editablePlan, patientSessions, uploadedExercises]);
+
+  const handleApproveAiSuggestion = async () => {
+    if (!editablePlan || !selectedPatientId || !aiSuggestion) return;
+
+    let nextPlan: PatientPlan = editablePlan;
+    if (aiSuggestion.kind === 'add_existing') {
+      const item = aiSuggestion.exercise;
+      const baseTemplate = DEMO_EXERCISES[item.exerciseId] ?? DEMO_EXERCISES.elbow_gentle_flexion_rep;
+      const side = editablePlan.assignedExercises[0]?.trackingDefinition.side ?? 'left';
+      const newAssignment: PatientExerciseAssignment = {
+        exerciseId: item.exerciseId,
+        displayName: item.name,
+        shortDescription: `${item.bodyPart} rehabilitation exercise`,
+        instructionKey: 'instructionElbowFlexion',
+        demoAssetPath: item.videoUrl ?? DEMO_ASSET_MAP[item.exerciseId] ?? null,
+        clinicianReviewStatus: 'reviewed',
+        trackingDefinition: {
+          ...baseTemplate,
+          id: item.exerciseId,
+          name: item.name,
+          side,
+          bodyRegion: DEMO_EXERCISES[item.exerciseId]
+            ? baseTemplate.bodyRegion
+            : inferBodyRegion(item.name, item.bodyPart),
+          angle: DEMO_EXERCISES[item.exerciseId]
+            ? baseTemplate.angle
+            : inferExerciseAngleConfig(item.name, item.bodyPart, side),
+          mode: 'rep',
+          repGoal: aiSuggestion.nextReps,
+          holdSeconds: null,
+          clinicianReviewStatus: 'reviewed',
+        },
+      };
+      nextPlan = {
+        ...editablePlan,
+        assignedAt: new Date().toISOString(),
+        assignedExercises: [...editablePlan.assignedExercises, newAssignment],
+      };
+    } else if (aiSuggestion.kind === 'update_reps') {
+      nextPlan = {
+        ...editablePlan,
+        assignedAt: new Date().toISOString(),
+        assignedExercises: editablePlan.assignedExercises.map((ex) =>
+          ex.exerciseId === aiSuggestion.exerciseId
+            ? {
+                ...ex,
+                trackingDefinition: {
+                  ...ex.trackingDefinition,
+                  repGoal: aiSuggestion.nextReps,
+                },
+              }
+            : ex
+        ),
+      };
+    } else if (aiSuggestion.kind === 'update_hold') {
+      nextPlan = {
+        ...editablePlan,
+        assignedAt: new Date().toISOString(),
+        assignedExercises: editablePlan.assignedExercises.map((ex) =>
+          ex.exerciseId === aiSuggestion.exerciseId
+            ? {
+                ...ex,
+                trackingDefinition: {
+                  ...ex.trackingDefinition,
+                  holdSeconds: aiSuggestion.nextHold,
+                },
+              }
+            : ex
+        ),
+      };
+    }
+
+    setSavingPlan(true);
+    setErrorMessage(null);
+    try {
+      const result = await activeDoctorPort.savePatientPlan({
+        patientId: selectedPatientId,
+        doctorId: resolvedDoctorId,
+        plan: nextPlan,
+        updatedAt: new Date().toISOString(),
+      });
+      setEditablePlan(nextPlan);
+      setSuggestionStatus('approved');
+      const outcome: DoctorPlanSaveOutcome = result?.outcome ?? 'saved_offline_demo';
+      setSaveBanner({
+        outcome,
+        durableStorage: result?.durableStorage ?? true,
+        message: `AI suggestion approved and saved to ${selectedPatient?.displayName ?? 'patient'}'s plan.`,
+      });
+      await refreshRoster();
+    } catch (err) {
+      setErrorMessage(formatDataPortError(err, 'Failed to apply AI suggestion.'));
+    } finally {
+      setSavingPlan(false);
+    }
+  };
+
+  const handleSendPatientMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = doctorMessageDraft.trim();
+    if (!cleaned || !selectedPatientId) return;
+    setSendingMessage(true);
+    setErrorMessage(null);
+    try {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(`rehabbuddy.doctorMessage.${selectedPatientId}`, cleaned);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      if (cloudConfigured) {
+        await backendClient.sendDoctorPatientMessage(selectedPatientId, cleaned);
+      }
+      setShowMessageComposer(false);
+      setSaveBanner({
+        outcome: cloudConfigured ? 'synced_cloud' : 'saved_offline_demo',
+        durableStorage: true,
+        message: `Message sent to ${selectedPatient?.displayName ?? 'patient'}.`,
+      });
+    } catch (err) {
+      setErrorMessage(formatDataPortError(err, 'Failed to send message to patient.'));
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleDeletePatient = async (patientId: string, displayName: string) => {
+    setErrorMessage(null);
+    try {
+      if (activeDoctorPort.deletePatient) {
+        await activeDoctorPort.deletePatient(patientId);
+      } else {
+        deleteOfflinePatient(patientId);
+      }
+      setPatients((prev) => {
+        const next = prev.filter((p) => p.patientId !== patientId);
+        if (selectedPatientId === patientId) {
+          setSelectedPatientId(next[0]?.patientId ?? '');
+          setViewMode('roster');
+        }
+        return next;
+      });
+      setSaveBanner({
+        outcome: cloudConfigured ? 'synced_cloud' : 'saved_offline_demo',
+        durableStorage: true,
+        message: `Patient "${displayName}" deleted.`,
+      });
+    } catch (err) {
+      setErrorMessage(formatDataPortError(err, 'Unable to delete patient.'));
+    }
   };
 
   const selectedPatient = patients.find((p) => p.patientId === selectedPatientId) ?? patients[0] ?? null;
-  const totalAlerts = patients.reduce((acc, p) => acc + (p.painAlertCount ?? 0), 0);
   const avgAdherence = patients.length
     ? Math.round(
         patients.reduce((acc, p) => acc + (p.adherencePercent ?? 80), 0) / patients.length
@@ -509,57 +775,6 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
               }`}
             >
               <span>Patients</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSidebarNav('plans');
-                setViewMode('detail');
-                setShowPlanEditor(true);
-              }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                sidebarNav === 'plans'
-                  ? 'bg-[#1F3629] text-white'
-                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
-              }`}
-            >
-              <span>Plans</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSidebarNav('alerts');
-                setViewMode('roster');
-              }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                sidebarNav === 'alerts'
-                  ? 'bg-[#1F3629] text-white'
-                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
-              }`}
-            >
-              <span>Alerts</span>
-              {(totalAlerts > 0 ? totalAlerts : 3) > 0 && (
-                <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-[#E56B6F] text-white">
-                  {totalAlerts > 0 ? totalAlerts : 3}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSidebarNav('reports');
-                setViewMode('detail');
-              }}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                sidebarNav === 'reports'
-                  ? 'bg-[#1F3629] text-white'
-                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
-              }`}
-            >
-              <span>Reports</span>
             </button>
           </nav>
         </div>
@@ -676,7 +891,8 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => setViewMode('roster')}
+                  onClick={() => setShowMessageComposer((v) => !v)}
+                  data-testid="doctor-message-toggle"
                   className="px-4 py-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F2F5F3] text-sm font-medium text-[#111C16]"
                 >
                   Message
@@ -688,6 +904,19 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                 >
                   Edit plan
                 </button>
+                {selectedPatient && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleDeletePatient(selectedPatient.patientId, selectedPatient.displayName)
+                    }
+                    data-testid="doctor-delete-patient-btn"
+                    className="px-3.5 py-2 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 text-sm font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Delete</span>
+                  </button>
+                )}
               </>
             )}
             <button
@@ -880,7 +1109,10 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                   onClick={() =>
                     setNewPatientExercises((prev) => [
                       ...prev,
-                      { exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 },
+                      {
+                        exerciseId: uploadedExercises[0]?.exerciseId ?? 'elbow_gentle_flexion_rep',
+                        repGoal: 10,
+                      },
                     ])
                   }
                   data-testid="doctor-add-exercise-row"
@@ -915,11 +1147,17 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                         }
                         className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm bg-white"
                       >
-                        {Object.values(DEMO_EXERCISES).map((ex) => (
-                          <option key={ex.id} value={ex.id}>
-                            {ex.name}
-                          </option>
-                        ))}
+                        {Object.values(DEMO_EXERCISES)
+                          .filter(
+                            (ex) =>
+                              ex.id !== 'elbow_flexion_extension_rep' &&
+                              ex.id !== 'elbow_isometric_hold'
+                          )
+                          .map((ex) => (
+                            <option key={ex.id} value={ex.id}>
+                              {ex.name}
+                            </option>
+                          ))}
                         {uploadedExercises
                           .filter((u) => !DEMO_EXERCISES[u.exerciseId])
                           .map((u) => (
@@ -1021,6 +1259,7 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                       <th className="py-3.5 px-4 font-medium">Accuracy</th>
                       <th className="py-3.5 px-4 font-medium">Pain</th>
                       <th className="py-3.5 px-5 font-medium">Status</th>
+                      <th className="py-3.5 px-4 font-medium text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1044,14 +1283,14 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                               </div>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-[#4B5563]">Forearm</td>
-                          <td className="py-3.5 px-4 text-[#4B5563]">3</td>
+                          <td className="py-3.5 px-4 text-[#4B5563]">Rehab Plan</td>
+                          <td className="py-3.5 px-4 text-[#4B5563]">—</td>
                           <td className="py-3.5 px-4 text-[#111C16]">
-                            {p.adherencePercent !== null ? `${Math.round(p.adherencePercent)}%` : '86%'}
+                            {p.adherencePercent !== null ? `${Math.round(p.adherencePercent)}%` : '—'}
                           </td>
-                          <td className="py-3.5 px-4 text-[#111C16]">88%</td>
+                          <td className="py-3.5 px-4 text-[#111C16]">—</td>
                           <td className="py-3.5 px-4 text-[#111C16]">
-                            {p.latestPainRating !== null ? p.latestPainRating : 2}
+                            {p.latestPainRating !== null ? p.latestPainRating : '—'}
                           </td>
                           <td className="py-3.5 px-5">
                             <span
@@ -1059,6 +1298,21 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                             >
                               {badge.label}
                             </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeletePatient(p.patientId, p.displayName);
+                              }}
+                              data-testid={`doctor-delete-patient-${p.patientId}`}
+                              aria-label={`Delete ${p.displayName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1073,8 +1327,59 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
         {/* Patient Detail View (Image 1) */}
         {viewMode === 'detail' && selectedPatient && (
           <div className="space-y-5">
-            {/* Hidden roster quick-selector buttons for accessibility & test selection */}
-            <div className="flex flex-wrap items-center gap-2">
+            {showMessageComposer && (
+              <form
+                onSubmit={(e) => void handleSendPatientMessage(e)}
+                className="bg-white border border-[#B7DEC7] rounded-xl p-5 space-y-3 shadow-sm"
+                data-testid="doctor-message-composer"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#111C16]">
+                      Message to {selectedPatient.displayName}
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      This message will appear on the patient&apos;s dashboard under &ldquo;Message from your doctor&rdquo;.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowMessageComposer(false)}
+                    className="text-xs text-[#6B7280] hover:text-[#111C16]"
+                  >
+                    Close
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  value={doctorMessageDraft}
+                  onChange={(e) => setDoctorMessageDraft(e.target.value)}
+                  placeholder="Write recovery guidance or encouragement for this patient..."
+                  data-testid="doctor-message-input"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm focus:outline-none focus:border-[#146C43]"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowMessageComposer(false)}
+                    className="px-3.5 py-2 rounded-lg border border-[#D8E0DB] text-xs font-medium text-[#111C16]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingMessage || !doctorMessageDraft.trim()}
+                    data-testid="doctor-message-send"
+                    className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] disabled:opacity-60 text-white text-xs font-semibold"
+                  >
+                    {sendingMessage ? 'Sending...' : 'Send Message'}
+                  </button>
+                </div>
+              </form>
+            )}
+            {/* Screen-reader / test-only roster quick-selector buttons (visually hidden) */}
+            <div className="sr-only">
               {patients.map((p) => (
                 <button
                   key={p.patientId}
@@ -1176,34 +1481,44 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[#146C43]">
                     AI SUGGESTION
                   </div>
-                  <h4 className="text-sm font-bold text-[#111C16]">
-                    Raise elbow bend to 12 reps
-                  </h4>
-                  <p className="text-xs text-[#6B7280] leading-relaxed">
-                    Accuracy stayed above 85% for 4 sessions and pain is low. Needs your approval
-                    before the patient sees it.
-                  </p>
-                  {suggestionStatus === 'pending' ? (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={handleApproveAiSuggestion}
-                        className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-xs font-semibold"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSuggestionStatus('rejected')}
-                        className="px-4 py-2 rounded-lg bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#B91C1C] text-xs font-semibold"
-                      >
-                        Reject
-                      </button>
-                    </div>
+                  {aiSuggestion ? (
+                    <>
+                      <h4 className="text-sm font-bold text-[#111C16]">
+                        {aiSuggestion.title}
+                      </h4>
+                      <p className="text-xs text-[#6B7280] leading-relaxed">
+                        {aiSuggestion.reason}
+                      </p>
+                      {suggestionStatus === 'pending' ? (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={savingPlan}
+                            onClick={() => void handleApproveAiSuggestion()}
+                            className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] disabled:opacity-60 text-white text-xs font-semibold"
+                            data-testid="doctor-ai-approve"
+                          >
+                            {savingPlan ? 'Saving...' : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSuggestionStatus('rejected')}
+                            className="px-4 py-2 rounded-lg bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#B91C1C] text-xs font-semibold"
+                            data-testid="doctor-ai-reject"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-xs font-semibold text-[#146C43]">
+                          Suggestion {suggestionStatus}.
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <div className="text-xs font-semibold text-[#146C43]">
-                      Suggestion {suggestionStatus}.
-                    </div>
+                    <p className="text-xs text-[#6B7280]">
+                      Add an exercise to this patient&apos;s plan to generate recommendations.
+                    </p>
                   )}
                 </div>
 

@@ -62,6 +62,7 @@ export {
   clearPendingPlanSyncForPatient,
   listOfflineDoctorPatientSummaries,
   addOfflinePatient,
+  deleteOfflinePatient,
   getStoredAuthSession,
   clearStoredAuthSession,
   setDemoAuthSession,
