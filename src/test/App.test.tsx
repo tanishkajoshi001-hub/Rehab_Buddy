@@ -24,7 +24,75 @@ vi.mock('../features/pose/services/poseService', () => ({
 }));
 
 describe('App Initial Render and Accessibility', () => {
-  it('renders application brand, clinical scope, and setup checklist', async () => {
+  it('renders the clean landing page at / without workspace nav or auth form, and bilingual toggle works', async () => {
+    window.history.pushState({}, '', '/');
+    await act(async () => {
+      render(<App />);
+    });
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Rehab/);
+    expect(screen.getByText(/RECOVER FROM/i)).toBeInTheDocument();
+    expect(screen.getByTestId('landing-get-started-btn')).toHaveTextContent(/Let's Get Started/i);
+    expect(screen.queryByRole('navigation', { name: /Application route slots/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('auth-role-patient')).not.toBeInTheDocument();
+
+    const hindiBtn = screen.getByRole('button', { name: /हिंदी में बदलें/i });
+    await act(async () => {
+      fireEvent.click(hindiBtn);
+    });
+    expect(screen.getByTestId('landing-get-started-btn')).toHaveTextContent(/शुरू करें/i);
+
+    const englishBtn = screen.getByRole('button', { name: /Switch to English/i });
+    await act(async () => {
+      fireEvent.click(englishBtn);
+    });
+    expect(screen.getByTestId('landing-get-started-btn')).toHaveTextContent(/Let's Get Started/i);
+  });
+
+  it('navigates from Home -> Auth (role selection) -> Patient MediaPipe page and Doctor Add Patient / Reports', async () => {
+    window.history.pushState({}, '', '/');
+    await act(async () => {
+      render(<App />);
+    });
+
+    // Click Let's Get Started -> Authentication page
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('landing-get-started-btn'));
+    });
+    expect(screen.getByText(/Choose Your Role & Sign In/i)).toBeInTheDocument();
+    expect(screen.getByTestId('auth-role-patient')).toBeInTheDocument();
+    expect(screen.getByTestId('auth-role-doctor')).toBeInTheDocument();
+
+    // Continue as Demo Patient -> Patient page with MediaPipe pipeline button
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('auth-demo-patient'));
+    });
+    expect(await screen.findByTestId('patient-launch-mediapipe-btn')).toBeInTheDocument();
+
+    // Sign out -> back to Auth and continue as Demo Doctor -> Doctor page with Add New Patient & Existing Patient Report
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Sign out/i }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('auth-demo-doctor'));
+    });
+    expect(await screen.findByTestId('doctor-add-patient-toggle')).toBeInTheDocument();
+    expect(await screen.findByText(/Existing Patient Report/i)).toBeInTheDocument();
+
+    // Add a new patient on Doctor page
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-add-patient-toggle'));
+    });
+    const nameInput = screen.getByLabelText(/Patient Full Name/i);
+    fireEvent.change(nameInput, { target: { value: 'Rohan Verma' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-add-patient-submit'));
+    });
+    expect(await screen.findByText(/Existing Patient Report — Rohan Verma/i)).toBeInTheDocument();
+  });
+
+  it('renders application brand, clinical scope, and setup checklist on /tracking', async () => {
+    window.history.pushState({}, '', '/tracking');
     await act(async () => {
       render(<App />);
     });
@@ -36,7 +104,8 @@ describe('App Initial Render and Accessibility', () => {
     expect(screen.getByRole('button', { name: /Start Camera/i })).toBeInTheDocument();
   });
 
-  it('switches language from English to Hindi and updates UI text', async () => {
+  it('switches language from English to Hindi and updates UI text on /tracking', async () => {
+    window.history.pushState({}, '', '/tracking');
     await act(async () => {
       render(<App />);
     });

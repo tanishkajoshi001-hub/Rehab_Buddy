@@ -1,58 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useAppShell } from '../../app/providers/useAppShell';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   PatientDataPort,
+  PatientPlan,
   PatientSessionRecord,
   RehabTrackingController,
   SupportedLanguage,
-  TrackingSnapshot,
 } from '../../shared/contracts';
+import { APP_ROUTES } from '../../shared/contracts';
 import { Alert, Container } from '../../shared/ui';
-import { MedicalDisclaimerBanner } from '../../components/ui/PrivacyBanner';
-import {
-  PatientVoiceCoach,
-  getPatientTranslations,
-  readStoredPatientLanguage,
-  readStoredVoiceMuted,
-  writeStoredPatientLanguage,
-  type VoiceAvailabilityState,
-} from '../i18n';
+import { CheckCircle2 } from 'lucide-react';
+import { useAppShell } from '../../app/providers/useAppShell';
+import { createPatientDataPort } from '../../shared/adapters';
+import { getPatientTranslations } from '../i18n';
 import { ProgressScreen } from '../progress';
-import {
-  DEMO_PATIENT_ID,
-  MockPatientDataPort,
-} from './demo/mockPatientDataPort';
-import {
-  HybridPatientDataPort,
-  createPatientDataPort,
-  isOfflineStorageVolatile,
-  isSupabaseConfigured,
-} from '../../shared/adapters';
-import {
-  MockRehabTrackingController,
-  createMockRehabTrackingController,
-} from './demo/mockRehabTrackingController';
-import {
-  mapTrackingResultToSessionRecord,
-  persistSessionIfConsented,
-} from './mappers/sessionRecordMapper';
-import { evaluatePreSessionPain } from './safety/painSafety';
-import {
-  canEnterActiveSession,
-  createInitialPatientWorkflow,
-  reducePatientWorkflow,
-} from './workflow/patientWorkflow';
-import { DemoDataBanner } from './components/DemoDataBanner';
-import { useCamera } from '../camera/hooks/useCamera';
-import { createRehabTrackingController } from '../rehab-tracking';
-import { LanguageWelcomeScreen } from './components/LanguageWelcomeScreen';
-import { ConsentScreen } from './components/ConsentScreen';
-import { AssignedPlanScreen } from './components/AssignedPlanScreen';
-import { PreSessionPainScreen } from './components/PreSessionPainScreen';
-import { CameraSetupScreen } from './components/CameraSetupScreen';
-import { ActiveExerciseScreen } from './components/ActiveExerciseScreen';
-import { PostSessionPainScreen } from './components/PostSessionPainScreen';
-import { SessionSummaryScreen } from './components/SessionSummaryScreen';
+import { DEMO_PATIENT_ID } from './demo/mockPatientDataPort';
 
 export interface PatientExperiencePageProps {
   dataPort?: PatientDataPort;
@@ -60,933 +21,450 @@ export interface PatientExperiencePageProps {
   patientId?: string;
 }
 
-function createClientSessionId(): string {
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  return `patient_session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
-  dataPort,
-  trackingController: externalController,
-  patientId = DEMO_PATIENT_ID,
+  dataPort: externalDataPort,
+  patientId,
 }) => {
-  const { language, setLanguage, t } = useAppShell();
-  const activeDataPort = useMemo(
-    () => dataPort ?? createPatientDataPort(),
-    [dataPort]
-  );
-
-  const hasCameraApi =
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
-  const prefersMockByQuery =
-    (typeof window !== 'undefined' &&
-      ['1', 'true'].includes(new URLSearchParams(window.location.search).get('mock') ?? '')) ||
-    !hasCameraApi;
-  const [useMockMode, setUseMockMode] = useState<boolean>(prefersMockByQuery);
-
-  const [internalLiveController] = useState<RehabTrackingController | null>(() =>
-    externalController ? null : createRehabTrackingController()
-  );
-  const [internalMockController] = useState<RehabTrackingController | null>(() =>
-    externalController ? null : createMockRehabTrackingController()
-  );
-  const activeController =
-    externalController ?? (useMockMode ? internalMockController! : internalLiveController!);
-  const isMockController = activeController instanceof MockRehabTrackingController;
-  const isMockDataPort =
-    activeDataPort instanceof MockPatientDataPort || !isSupabaseConfigured();
-
-  const {
-    cameraState,
-    stream,
-    startCamera,
-    stopCamera,
-  } = useCamera();
-
-  const [workflow, dispatch] = useReducer(
-    reducePatientWorkflow,
-    readStoredPatientLanguage() ?? language,
-    createInitialPatientWorkflow
-  );
-  const workflowRef = useRef(workflow);
-  useEffect(() => {
-    workflowRef.current = workflow;
-  }, [workflow]);
-
-  // Restore persisted patient language on initial mount and persist subsequent changes.
-  const hasRestoredLangRef = useRef(false);
-  useEffect(() => {
-    if (!hasRestoredLangRef.current) {
-      hasRestoredLangRef.current = true;
-      const stored = readStoredPatientLanguage();
-      if (stored && stored !== language) {
-        setLanguage(stored);
-        return;
-      }
-    }
-    writeStoredPatientLanguage(language);
-  }, [language, setLanguage]);
-
-  const [voiceCoach] = useState<PatientVoiceCoach>(
-    () => new PatientVoiceCoach({ language: readStoredPatientLanguage() ?? language })
-  );
-  const [voiceMuted, setVoiceMuted] = useState<boolean>(() => readStoredVoiceMuted());
-  const [voiceAvailability, setVoiceAvailability] = useState<VoiceAvailabilityState>(() =>
-    voiceCoach.getAvailability()
-  );
-
-  useEffect(() => {
-    voiceCoach.setLanguage(language);
-  }, [voiceCoach, language]);
-
-  useEffect(() => {
-    const unsubAvailability = voiceCoach.subscribeAvailability((availability) => {
-      setVoiceAvailability(availability);
-    });
-    return () => {
-      unsubAvailability();
-      voiceCoach.dispose();
-    };
-  }, [voiceCoach]);
-
-  const [snapshot, setSnapshot] = useState<TrackingSnapshot>(() =>
-    activeController.getSnapshot()
-  );
-  const [planLoading, setPlanLoading] = useState<boolean>(false);
-  const [setupStarted, setSetupStarted] = useState<boolean>(false);
-  const [resumeBlockedReason, setResumeBlockedReason] = useState<string | null>(null);
-
-  const [progressSessions, setProgressSessions] = useState<PatientSessionRecord[]>([]);
-  const [progressLoading, setProgressLoading] = useState<boolean>(false);
-  const [progressError, setProgressError] = useState<string | null>(null);
-  const [storageVolatileWarning, setStorageVolatileWarning] = useState<boolean>(() =>
-    isOfflineStorageVolatile()
-  );
-
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const attachedVideoRef = useRef<HTMLVideoElement | null>(null);
-  const liveExerciseStartedRef = useRef<boolean>(false);
-  const stopInFlightRef = useRef<boolean>(false);
-  const postPainSubmittedRef = useRef<boolean>(false);
-  const saveInFlightRef = useRef<boolean>(false);
-  const persistedSessionIdsRef = useRef<Set<string>>(new Set());
-  const activePlanRequestIdRef = useRef<number>(0);
-  const activeProgressRequestIdRef = useRef<number>(0);
-
-  const freezeAndStopController = useCallback(
-    async (
-      mode: 'goal' | 'stop',
-      stopReason: 'user_stopped' | 'safety_stop_pain' | 'tracking_error' | 'camera_lost' = 'user_stopped'
-    ) => {
-      if (stopInFlightRef.current || workflowRef.current.sessionFrozen) {
-        return;
-      }
-      stopInFlightRef.current = true;
-      voiceCoach.cancel();
-      try {
-        const result = setupStarted ? await activeController.stop() : null;
-        if (!isMockController) {
-          stopCamera();
-        }
-        liveExerciseStartedRef.current = false;
-        attachedVideoRef.current = null;
-        if (mode === 'goal' && result) {
-          dispatch({ type: 'GOAL_REACHED', result });
-        } else {
-          dispatch({
-            type: 'STOP_SESSION',
-            stopReason,
-            result,
-          });
-        }
-      } catch {
-        if (!isMockController) {
-          stopCamera();
-        }
-        dispatch({
-          type: 'STOP_SESSION',
-          stopReason: 'tracking_error',
-          result: null,
-        });
-      } finally {
-        stopInFlightRef.current = false;
-      }
-    },
-    [activeController, isMockController, setupStarted, stopCamera, voiceCoach]
-  );
-
-  // Subscribe to controller snapshots and dispose internally owned controller on teardown.
-  useEffect(() => {
-    const unsubscribe = activeController.subscribe((nextSnap) => {
-      if (workflowRef.current.sessionFrozen) {
-        return;
-      }
-      setSnapshot(nextSnap);
-      const currentState = workflowRef.current.state;
-
-      if (
-        currentState === 'CAMERA_SETUP' ||
-        currentState === 'READY' ||
-        currentState === 'TRACKING_DEGRADED'
-      ) {
-        if (nextSnap.status === 'ready' || nextSnap.status === 'tracking') {
-          dispatch({ type: 'TRACKING_STATUS_UPDATED', ready: true, degraded: false });
-        } else if (
-          nextSnap.status === 'no_person' ||
-          nextSnap.status === 'low_confidence' ||
-          nextSnap.formStatus === 'insufficient_data'
-        ) {
-          dispatch({ type: 'TRACKING_STATUS_UPDATED', ready: false, degraded: true });
-        } else if (nextSnap.status === 'error') {
-          if (currentState === 'TRACKING_DEGRADED') {
-            void freezeAndStopController('stop', 'camera_lost');
-          } else {
-            dispatch({
-              type: 'CAMERA_SETUP_FAILED',
-              errorCode: nextSnap.errorCode ?? 'TRACKING_ERROR',
-            });
-          }
-        }
-        return;
-      }
-
-      if (currentState === 'ACTIVE') {
-        if (nextSnap.status === 'error') {
-          void freezeAndStopController('stop', 'camera_lost');
-          return;
-        }
-        if (
-          nextSnap.status === 'no_person' ||
-          nextSnap.status === 'low_confidence' ||
-          nextSnap.formStatus === 'insufficient_data'
-        ) {
-          voiceCoach.cancel();
-          const activeTranslations = getPatientTranslations(workflowRef.current.language);
-          const degradedPhrase =
-            (nextSnap.feedbackCode && activeTranslations.p06.feedbackCodes[nextSnap.feedbackCode]) ??
-            activeTranslations.p07.degradedTitle;
-          voiceCoach.speak(degradedPhrase, { code: nextSnap.feedbackCode ?? 'DEGRADED' });
-          dispatch({ type: 'TRACKING_INTERRUPTED' });
-          return;
-        }
-        if (
-          nextSnap.status === 'completed' ||
-          nextSnap.phase === 'complete' ||
-          nextSnap.feedbackCode === 'EXERCISE_COMPLETE' ||
-          nextSnap.holdComplete
-        ) {
-          void freezeAndStopController('goal');
-          return;
-        }
-        if (nextSnap.feedbackCode) {
-          const activeTranslations = getPatientTranslations(workflowRef.current.language);
-          const phrase = activeTranslations.p06.feedbackCodes[nextSnap.feedbackCode];
-          if (phrase) {
-            voiceCoach.speak(phrase, { code: nextSnap.feedbackCode });
-          }
-        }
-        return;
-      }
-
-      if (currentState === 'PAUSED' && nextSnap.status === 'error') {
-        void freezeAndStopController('stop', 'camera_lost');
-      }
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [activeController, freezeAndStopController, voiceCoach]);
-
-  useEffect(() => {
-    const handleOnline = () => {
-      if (activeDataPort instanceof HybridPatientDataPort) {
-        void activeDataPort.flushPendingSync(patientId);
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [activeDataPort, patientId]);
-
-  useEffect(() => {
-    return () => {
-      if (internalLiveController) {
-        void internalLiveController.dispose();
-      }
-      if (internalMockController) {
-        void internalMockController.dispose();
-      }
-    };
-  }, [internalLiveController, internalMockController]);
-
-  // Synchronize live webcam MediaStream and re-attach controller media whenever
-  // CameraSetupScreen (P05) unmounts and ActiveExerciseScreen (P06) mounts new DOM refs.
-  useEffect(() => {
-    if (isMockController || !setupStarted) return;
-
-    const currentState = workflow.state;
-    if (
-      cameraState === 'permission_denied' ||
-      cameraState === 'unavailable' ||
-      cameraState === 'error'
-    ) {
-      if (currentState === 'CAMERA_SETUP' || currentState === 'READY') {
-        dispatch({ type: 'CAMERA_SETUP_FAILED', errorCode: cameraState.toUpperCase() });
-      } else if (
-        currentState === 'ACTIVE' ||
-        currentState === 'PAUSED' ||
-        currentState === 'TRACKING_DEGRADED'
-      ) {
-        void freezeAndStopController('stop', 'camera_lost');
-      }
-      return;
-    }
-
-    if (cameraState === 'interrupted' && currentState === 'ACTIVE') {
-      activeController.pause('CAMERA_INTERRUPTED');
-      dispatch({ type: 'TRACKING_INTERRUPTED' });
-      return;
-    }
-
-    const isSessionView =
-      currentState === 'CAMERA_SETUP' ||
-      currentState === 'READY' ||
-      currentState === 'ACTIVE' ||
-      currentState === 'PAUSED' ||
-      currentState === 'TRACKING_DEGRADED';
-
-    if (!isSessionView || cameraState !== 'active' || !stream) return;
-
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas || !workflow.selectedExercise) return;
-
-    const needsMediaAttach =
-      attachedVideoRef.current !== video || video.srcObject !== stream;
-    const needsExerciseStart = !liveExerciseStartedRef.current;
-    if (!needsMediaAttach && !needsExerciseStart) return;
-
-    let cancelled = false;
-    const exerciseDef = workflow.selectedExercise.trackingDefinition;
-
-    async function syncLiveMedia() {
-      try {
-        if (video!.srcObject !== stream) {
-          video!.srcObject = stream;
-        }
-        try {
-          await video!.play();
-        } catch {
-          // Ignore autoplay promise interruptions
-        }
-        if (cancelled) return;
-
-        if (needsMediaAttach) {
-          await activeController.attachMedia(video!, canvas!);
-          attachedVideoRef.current = video;
-        }
-        if (cancelled) return;
-
-        if (needsExerciseStart) {
-          liveExerciseStartedRef.current = true;
-          await activeController.startExercise(exerciseDef);
-          const latest = activeController.getSnapshot();
-          setSnapshot(latest);
-          if (latest.status === 'ready' || latest.status === 'tracking') {
-            dispatch({ type: 'TRACKING_STATUS_UPDATED', ready: true, degraded: false });
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          liveExerciseStartedRef.current = false;
-          dispatch({ type: 'CAMERA_SETUP_FAILED', errorCode: 'CAMERA_INIT_FAILED' });
-        }
-      }
-    }
-
-    void syncLiveMedia();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    activeController,
-    cameraState,
-    freezeAndStopController,
-    isMockController,
-    setupStarted,
-    stream,
-    workflow.selectedExercise,
-    workflow.state,
-  ]);
-
-  const loadAssignedPlan = useCallback(async () => {
-    const requestId = ++activePlanRequestIdRef.current;
-    setPlanLoading(true);
-    try {
-      const loadedPlan = await activeDataPort.getAssignedPlan(patientId);
-      if (activePlanRequestIdRef.current === requestId) {
-        dispatch({ type: 'PLAN_LOADED', plan: loadedPlan });
-      }
-    } catch {
-      if (activePlanRequestIdRef.current === requestId) {
-        dispatch({ type: 'PLAN_LOAD_FAILED', errorCode: 'PLAN_LOAD_FAILED' });
-      }
-    } finally {
-      if (activePlanRequestIdRef.current === requestId) {
-        setPlanLoading(false);
-      }
-    }
-  }, [activeDataPort, patientId]);
-
-  const loadProgressSessions = useCallback(async () => {
-    const requestId = ++activeProgressRequestIdRef.current;
-    setProgressLoading(true);
-    setProgressError(null);
-    try {
-      const records = await activeDataPort.listSessions(patientId);
-      if (activeProgressRequestIdRef.current === requestId) {
-        setProgressSessions(records);
-      }
-    } catch {
-      if (activeProgressRequestIdRef.current === requestId) {
-        setProgressError('PROGRESS_LOAD_FAILED');
-      }
-    } finally {
-      if (activeProgressRequestIdRef.current === requestId) {
-        setProgressLoading(false);
-      }
-    }
-  }, [activeDataPort, patientId]);
-
-  const persistRecordOnce = useCallback(
-    async (record: PatientSessionRecord) => {
-      if (!record.derivedDataConsentGranted) {
-        return;
-      }
-      if (
-        saveInFlightRef.current ||
-        persistedSessionIdsRef.current.has(record.id) ||
-        workflowRef.current.saveStatus === 'saved'
-      ) {
-        return;
-      }
-      saveInFlightRef.current = true;
-      dispatch({ type: 'MARK_SAVE_STARTED' });
-      try {
-        const outcome = await persistSessionIfConsented(activeDataPort, record);
-        setStorageVolatileWarning(isOfflineStorageVolatile());
-        if (outcome === 'saved') {
-          persistedSessionIdsRef.current.add(record.id);
-          dispatch({ type: 'MARK_SAVE_SUCCEEDED' });
-        }
-      } catch {
-        setStorageVolatileWarning(isOfflineStorageVolatile());
-        dispatch({ type: 'MARK_SAVE_FAILED', errorCode: 'SAVE_SESSION_FAILED' });
-      } finally {
-        saveInFlightRef.current = false;
-      }
-    },
-    [activeDataPort]
-  );
-
-  // Keep global shell language synchronized while honoring local patient selection.
+  const { language, navigate, authSession } = useAppShell();
   const activeLanguage: SupportedLanguage = language;
   const pt = getPatientTranslations(activeLanguage);
 
-  const handleLanguageSelect = (nextLanguage: SupportedLanguage) => {
-    setLanguage(nextLanguage);
-    writeStoredPatientLanguage(nextLanguage);
-    dispatch({ type: 'SELECT_LANGUAGE', language: nextLanguage });
-  };
+  const activeDataPort = useMemo<PatientDataPort>(
+    () => externalDataPort ?? createPatientDataPort(),
+    [externalDataPort]
+  );
+  const resolvedPatientId = patientId ?? authSession?.userId ?? DEMO_PATIENT_ID;
 
-  const handleContinueFromLanguage = () => {
-    writeStoredPatientLanguage(activeLanguage);
-    dispatch({
-      type: 'SELECT_LANGUAGE',
-      language: activeLanguage,
-      nextState: 'WELCOME',
-    });
-  };
+  const [plan, setPlan] = useState<PatientPlan | null>(null);
+  const [selectedPainQuick, setSelectedPainQuick] = useState<number>(2);
+  const [progressSessions, setProgressSessions] = useState<PatientSessionRecord[]>([]);
+  const [progressLoading, setProgressLoading] = useState<boolean>(false);
+  const [progressError, setProgressError] = useState<string | null>(null);
 
-  const handleSubmitConsent = ({
-    cameraConsentGranted,
-    derivedDataConsentGranted,
-  }: {
-    cameraConsentGranted: boolean;
-    derivedDataConsentGranted: boolean;
-  }) => {
-    dispatch({
-      type: 'SET_CONSENT',
-      cameraConsentGranted,
-      derivedDataConsentGranted,
-      timestamp: new Date().toISOString(),
-    });
-    if (cameraConsentGranted) {
-      void loadAssignedPlan();
+  const [patientTopTab, setPatientTopTab] = useState<'home' | 'plan' | 'progress'>(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'plan' || tabParam === 'progress') return tabParam;
     }
-  };
+    return 'home';
+  });
 
-  const handleReturnToPlan = () => {
-    voiceCoach.cancel();
-    if (!isMockController) {
-      stopCamera();
-    }
-    setSetupStarted(false);
-    setResumeBlockedReason(null);
-    attachedVideoRef.current = null;
-    liveExerciseStartedRef.current = false;
-    stopInFlightRef.current = false;
-    postPainSubmittedRef.current = false;
-    dispatch({ type: 'RETURN_TO_PLAN' });
-  };
-
-  const handleRetryPlan = () => {
-    handleReturnToPlan();
-    void loadAssignedPlan();
-  };
-
-  const handleStartCameraSetup = async () => {
-    if (!workflow.selectedExercise || !videoRef.current || !canvasRef.current) {
-      return;
-    }
-    setSetupStarted(true);
-    setResumeBlockedReason(null);
-    stopInFlightRef.current = false;
-    liveExerciseStartedRef.current = false;
-    attachedVideoRef.current = null;
-
-    if (!isMockController) {
-      await startCamera();
-      return;
-    }
-
+  const loadAssignedPlan = useCallback(async () => {
     try {
-      if (attachedVideoRef.current !== videoRef.current) {
-        await activeController.attachMedia(videoRef.current, canvasRef.current);
-        attachedVideoRef.current = videoRef.current;
+      const loaded = await activeDataPort.getAssignedPlan(resolvedPatientId);
+      setPlan(loaded);
+    } catch {
+      setPlan(null);
+    }
+  }, [activeDataPort, resolvedPatientId]);
+
+  const loadProgressSessions = useCallback(async () => {
+    setProgressLoading(true);
+    setProgressError(null);
+    try {
+      const rows = await activeDataPort.listSessions(resolvedPatientId);
+      setProgressSessions(rows);
+    } catch (err) {
+      setProgressError(err instanceof Error ? err.message : 'Unable to load progress.');
+    } finally {
+      setProgressLoading(false);
+    }
+  }, [activeDataPort, resolvedPatientId]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      void loadAssignedPlan();
+      void loadProgressSessions();
+    });
+  }, [loadAssignedPlan, loadProgressSessions]);
+
+  useEffect(() => {
+    const onTabChange = (evt: Event) => {
+      const tab = (evt as CustomEvent<'home' | 'plan' | 'progress'>).detail;
+      if (tab === 'home' || tab === 'plan' || tab === 'progress') {
+        setPatientTopTab(tab);
+        window.dispatchEvent(new CustomEvent('rehabbuddy:patient-tab-sync', { detail: tab }));
       }
-      await activeController.startExercise(workflow.selectedExercise.trackingDefinition);
-      const latest = activeController.getSnapshot();
-      setSnapshot(latest);
-      if (latest.status === 'ready' || latest.status === 'tracking') {
-        dispatch({ type: 'TRACKING_STATUS_UPDATED', ready: true, degraded: false });
+    };
+    window.addEventListener('rehabbuddy:patient-tab', onTabChange);
+    return () => window.removeEventListener('rehabbuddy:patient-tab', onTabChange);
+  }, []);
+
+  const completedTodayIds = useMemo(() => {
+    const ids = new Set<string>();
+    const todayStr = new Date().toISOString().slice(0, 10);
+    for (const s of progressSessions) {
+      if (s.stopReason === 'completed' && s.endedAt.slice(0, 10) === todayStr) {
+        ids.add(s.exerciseId);
+      }
+    }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          `rehabbuddy.completedToday.${resolvedPatientId}.${todayStr}`
+        );
+        if (raw) {
+          for (const id of JSON.parse(raw) as string[]) {
+            ids.add(id);
+          }
+        }
       }
     } catch {
-      dispatch({ type: 'CAMERA_SETUP_FAILED', errorCode: 'CAMERA_INIT_FAILED' });
+      // ignore storage errors
     }
-  };
+    return ids;
+  }, [progressSessions, resolvedPatientId]);
 
-  const handleRetryCameraSetup = async () => {
-    attachedVideoRef.current = null;
-    liveExerciseStartedRef.current = false;
-    dispatch({ type: 'RETRY_CAMERA_SETUP' });
-    await handleStartCameraSetup();
-  };
-
-  const handleSwitchTrackingMode = () => {
-    if (externalController) return;
-    if (!isMockController) {
-      stopCamera();
-    }
-    setSetupStarted(false);
-    attachedVideoRef.current = null;
-    liveExerciseStartedRef.current = false;
-    setUseMockMode((prev) => !prev);
-    if (workflow.state === 'SETUP_ERROR' || workflow.state === 'READY') {
-      dispatch({ type: 'RETRY_CAMERA_SETUP' });
-    }
-  };
-
-  const handleStartExercise = () => {
-    if (!canEnterActiveSession(workflow)) {
-      return;
-    }
-    setResumeBlockedReason(null);
-    dispatch({ type: 'START_EXERCISE' });
-  };
-
-  const handlePauseExercise = () => {
-    voiceCoach.cancel();
-    activeController.pause('SESSION_PAUSED');
-    dispatch({ type: 'PAUSE_EXERCISE' });
-  };
-
-  const handleToggleVoiceMute = () => {
-    const nextMuted = !voiceMuted;
-    voiceCoach.setMuted(nextMuted);
-    setVoiceMuted(nextMuted);
-  };
-
-  const handleReplayVoice = (guidanceText: string) => {
-    voiceCoach.speak(guidanceText, { code: snapshot.feedbackCode ?? 'REPLAY', forceReplay: true });
-  };
-
-  const handleResumeExercise = async () => {
-    const painEval = evaluatePreSessionPain(
-      workflow.prePainRating,
-      workflow.plan?.painStopThreshold
-    );
-    if (!painEval.allowedToProceed) {
-      setResumeBlockedReason(painEval.failureReason ?? 'PAIN_THRESHOLD_REACHED');
-      return;
-    }
-
-    setResumeBlockedReason(null);
-    if (workflow.state === 'PAUSED') {
-      await activeController.resume();
-    }
-    dispatch({ type: 'RESUME_EXERCISE' });
-  };
-
-  const handleSubmitPostPain = (painRating: number) => {
-    if (
-      workflowRef.current.state !== 'POST_CHECK' ||
-      postPainSubmittedRef.current ||
-      !workflow.plan ||
-      !workflow.selectedExercise
-    ) {
-      return;
-    }
-    postPainSubmittedRef.current = true;
-    const sessionId = createClientSessionId();
-    dispatch({ type: 'SUBMIT_POST_PAIN', painRating, sessionId });
-
-    if (
-      workflow.derivedDataConsentGranted === true &&
-      workflow.trackingResult !== null &&
-      workflow.prePainRating !== null
-    ) {
-      const stopReasonOverride =
-        workflow.stopReason && workflow.stopReason !== workflow.trackingResult.stopReason
-          ? workflow.stopReason
-          : null;
-      const record = mapTrackingResultToSessionRecord({
-        id: sessionId,
-        plan: workflow.plan,
-        assignment: workflow.selectedExercise,
-        result: workflow.trackingResult,
-        painBefore: workflow.prePainRating,
-        painAfter: painRating,
-        derivedDataConsentGranted: true,
-        derivedDataConsentAt: workflow.derivedDataConsentAt,
-        stopReasonOverride,
-      });
-      void persistRecordOnce(record);
-    }
-  };
-
-  const handleOpenProgress = () => {
-    dispatch({ type: 'OPEN_PROGRESS' });
-    void loadProgressSessions();
-  };
-
-  const handleDemoSetupSimulate = (
-    scenario: 'no_person' | 'low_confidence' | 'ready' | 'error'
-  ) => {
-    if (!(activeController instanceof MockRehabTrackingController)) return;
-    if (scenario === 'no_person') {
-      activeController.emitMockSnapshot({
-        status: 'no_person',
-        formStatus: 'insufficient_data',
-        feedbackCode: 'PERSON_NOT_VISIBLE',
-        missingLandmarks: ['person'],
-      });
-    } else if (scenario === 'low_confidence') {
-      activeController.emitMockSnapshot({
-        status: 'low_confidence',
-        formStatus: 'insufficient_data',
-        feedbackCode: 'POSE_NOT_CLEAR',
-        missingLandmarks: ['LEFT_ELBOW', 'LEFT_WRIST'],
-      });
-    } else if (scenario === 'ready') {
-      activeController.emitMockSnapshot({
-        status: 'ready',
-        formStatus: 'not_evaluated',
-        feedbackCode: 'MOVE_TOWARD_TARGET',
-        missingLandmarks: [],
-        errorCode: null,
-      });
-    } else if (scenario === 'error') {
-      activeController.emitMockSnapshot({
-        status: 'error',
-        errorCode: 'CAMERA_DEVICE_ERROR',
-      });
-    }
-  };
-
-  const handleDemoSessionAction = (
-    action:
-      | 'advance_progress'
-      | 'out_of_range'
-      | 'pose_not_clear'
-      | 'person_lost'
-      | 'tracking_restored'
-      | 'goal_complete'
-      | 'camera_error'
-  ) => {
-    if (!(activeController instanceof MockRehabTrackingController)) return;
-
-    if (action === 'advance_progress') {
-      activeController.advanceDemoProgress();
-      return;
-    }
-    if (action === 'out_of_range') {
-      activeController.emitMockSnapshot({
-        status: 'tracking',
-        formStatus: 'incorrect',
-        phase: 'outbound',
-        angleDeg: 112,
-        feedbackCode: 'FORM_OUT_OF_RANGE',
-        missingLandmarks: [],
-      });
-      return;
-    }
-    if (action === 'pose_not_clear') {
-      activeController.emitMockSnapshot({
-        status: 'low_confidence',
-        formStatus: 'insufficient_data',
-        feedbackCode: 'POSE_NOT_CLEAR',
-        missingLandmarks: ['LEFT_WRIST'],
-      });
-      return;
-    }
-    if (action === 'person_lost') {
-      activeController.emitMockSnapshot({
-        status: 'no_person',
-        formStatus: 'insufficient_data',
-        feedbackCode: 'PERSON_NOT_VISIBLE',
-        missingLandmarks: ['person'],
-      });
-      return;
-    }
-    if (action === 'tracking_restored') {
-      activeController.emitMockSnapshot({
-        status: 'ready',
-        formStatus: 'not_evaluated',
-        feedbackCode: 'MOVE_TOWARD_TARGET',
-        missingLandmarks: [],
-        errorCode: null,
-      });
-      return;
-    }
-    if (action === 'goal_complete') {
-      const def = workflow.selectedExercise?.trackingDefinition;
-      activeController.emitMockSnapshot({
-        status: 'completed',
-        formStatus: 'correct',
-        phase: 'complete',
-        repCount: def?.repGoal ?? snapshot.repCount,
-        holdElapsedMs:
-          def?.holdSeconds !== null && def?.holdSeconds !== undefined
-            ? def.holdSeconds * 1000
-            : snapshot.holdElapsedMs,
-        holdComplete: def?.mode === 'hold',
-        feedbackCode: 'EXERCISE_COMPLETE',
-        missingLandmarks: [],
-      });
-      return;
-    }
-    if (action === 'camera_error') {
-      activeController.emitMockSnapshot({
-        status: 'error',
-        errorCode: 'CAMERA_LOST',
-      });
-    }
-  };
-
-  const voiceAvailableForLanguage =
-    activeLanguage === 'hi'
-      ? voiceAvailability.hindiVoiceAvailable
-      : voiceAvailability.englishVoiceAvailable;
+  const firstExercise =
+    plan?.assignedExercises.find((ex) => !completedTodayIds.has(ex.exerciseId)) ??
+    plan?.assignedExercises[0] ??
+    null;
 
   return (
-    <Container maxWidth="md" className="px-0 py-2 flex flex-col gap-5">
-      {(isMockDataPort || isMockController) && <DemoDataBanner pt={pt} />}
-      {storageVolatileWarning && (
-        <div data-testid="patient-storage-volatile-warning">
-          <Alert
-            tone="warning"
-            title={
-              activeLanguage === 'hi'
-                ? 'ब्राउज़र स्टोरेज पूर्ण — अस्थायी मेमोरी सक्रिय'
-                : 'Storage Quota Full — Volatile Memory Mode'
-            }
-            description={
-              activeLanguage === 'hi'
-                ? 'डिवाइस स्टोरेज भर जाने के कारण हालिया सत्र डेटा केवल वर्तमान सत्र की मेमोरी में सुरक्षित है और पेज रीलोड करने पर नहीं बचेगा।'
-                : 'Browser storage quota was exceeded. Recent records are held in memory only and will not survive a page reload.'
-            }
-          />
+    <Container maxWidth="lg" className="px-0 py-2 flex flex-col gap-5">
+      {/* Patient Home Hero Card */}
+      <div className="rounded-2xl bg-[#146C43] text-white p-6 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+        <div>
+          <p className="text-xs font-medium text-[#D1FAE5]">
+            {authSession?.displayName
+              ? `${activeLanguage === 'hi' ? 'सुप्रभात' : 'Good morning'}, ${authSession.displayName}`
+              : activeLanguage === 'hi'
+                ? 'अगला अभ्यास'
+                : 'Next exercise'}
+          </p>
+          <h2 className="text-2xl font-bold text-white mt-1">
+            {firstExercise?.displayName ??
+              (activeLanguage === 'hi' ? 'कोहनी मोड़ना (Elbow Bend)' : 'Elbow Bend')}
+          </h2>
+          <p className="text-sm text-[#D1FAE5] mt-0.5">
+            {firstExercise
+              ? firstExercise.trackingDefinition.mode === 'hold'
+                ? `Hold ${firstExercise.trackingDefinition.holdSeconds ?? 3} seconds`
+                : `${firstExercise.trackingDefinition.repGoal ?? 10} reps`
+              : activeLanguage === 'hi'
+                ? '10 दोहराव, 3 सेकंड रुकें'
+                : '10 reps, hold 3 seconds'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            navigate(
+              firstExercise
+                ? `${APP_ROUTES.TRACKING}?exerciseId=${encodeURIComponent(firstExercise.exerciseId)}`
+                : APP_ROUTES.TRACKING
+            )
+          }
+          className="px-5 py-2.5 rounded-xl bg-white hover:bg-[#F2F5F3] text-[#111C16] text-sm font-semibold transition-colors shadow-sm"
+          data-testid="patient-launch-mediapipe-btn"
+        >
+          {activeLanguage === 'hi' ? 'कैमरे से शुरू करें' : 'Start with camera'}
+        </button>
+      </div>
+
+      {/* Patient Home Dashboard */}
+      {patientTopTab === 'home' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-8 space-y-4">
+            {plan && plan.assignedExercises.length > 0 && (
+              <div
+                className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3"
+                data-testid="patient-todays-plan-rows"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#111C16]">
+                      {activeLanguage === 'hi' ? 'आज की योजना' : "Today's plan"}
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      {plan.assignedExercises.length} exercise
+                      {plan.assignedExercises.length === 1 ? '' : 's'} recommended by your doctor
+                      {plan.durationDays ? ` · ${plan.durationDays} days` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#F0F3F1]">
+                  {plan.assignedExercises.map((ex, idx) => {
+                    const isHold = ex.trackingDefinition.mode === 'hold';
+                    const isDone = completedTodayIds.has(ex.exerciseId);
+                    const goalText = isHold
+                      ? `Hold ${ex.trackingDefinition.holdSeconds ?? 3}s`
+                      : `${ex.trackingDefinition.repGoal ?? 10} reps`;
+                    return (
+                      <div
+                        key={ex.exerciseId}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold text-[#111C16] flex items-center gap-2">
+                            <span>
+                              {idx + 1}. {ex.displayName}
+                            </span>
+                            {isDone && (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6F4EC] text-[#146C43] text-[11px] font-bold"
+                                data-testid={`patient-done-badge-${ex.exerciseId}`}
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                {activeLanguage === 'hi' ? 'पूर्ण' : 'Done'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#6B7280]">
+                            {goalText}
+                            {plan.durationDays ? ` · ${plan.durationDays} days plan` : ''}
+                          </div>
+                        </div>
+                        {isDone ? (
+                          <span
+                            className="px-4 py-1.5 rounded-lg bg-[#E6F4EC] border border-[#B7DEC7] text-[#146C43] text-xs font-semibold inline-flex items-center gap-1.5"
+                            data-testid={`patient-start-exercise-${ex.exerciseId}`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{activeLanguage === 'hi' ? 'पूर्ण (Done)' : 'Done'}</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                `${APP_ROUTES.TRACKING}?exerciseId=${encodeURIComponent(ex.exerciseId)}`
+                              )
+                            }
+                            data-testid={`patient-start-exercise-${ex.exerciseId}`}
+                            className="px-4 py-1.5 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-xs font-semibold transition-colors"
+                          >
+                            {activeLanguage === 'hi' ? 'शुरू करें' : 'Start'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-[#111C16]">
+                  {activeLanguage === 'hi' ? 'इस सप्ताह' : 'This week'}
+                </span>
+                <span className="text-xs font-semibold text-[#146C43]">
+                  {activeLanguage === 'hi' ? '5 दिन की स्ट्रीक' : '5 day streak'}
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-2 text-center">
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, idx) => (
+                  <div key={idx} className="flex flex-col items-center gap-1.5">
+                    <div
+                      className={`w-9 h-9 rounded-full ${
+                        idx < 5 ? 'bg-[#146C43]' : 'bg-[#E5EAE7]'
+                      }`}
+                    />
+                    <span className="text-xs text-[#6B7280]">{day}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4">
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-4">
+                <div className="text-xs text-[#6B7280]">Elbow range</div>
+                <div className="text-2xl font-bold text-[#111C16] mt-1">118°</div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-4">
+                <div className="text-xs text-[#6B7280]">Form accuracy</div>
+                <div className="text-2xl font-bold text-[#111C16] mt-1">88%</div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-4">
+                <div className="text-xs text-[#6B7280]">Pain</div>
+                <div className="text-2xl font-bold text-[#111C16] mt-1">2 / 10</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 space-y-4">
+            <div className="bg-[#E6F4EC] border border-[#C6E6D2] rounded-xl p-4 space-y-1">
+              <div className="text-xs font-bold text-[#146C43]">
+                {activeLanguage === 'hi' ? 'डॉक्टर का संदेश' : 'Message from your doctor'}
+              </div>
+              <p className="text-xs text-[#111C16]">
+                {activeLanguage === 'hi'
+                  ? 'अच्छी प्रगति। इस सप्ताह यही योजना जारी रखें।'
+                  : 'Good progress. Keep the same plan this week.'}
+              </p>
+            </div>
+            <div className="bg-white border border-[#E5EAE7] rounded-xl p-4 space-y-3">
+              <div className="text-xs font-bold text-[#111C16]">
+                {activeLanguage === 'hi' ? 'मदद चाहिए?' : 'Need help?'}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPatientTopTab('plan')}
+                  className="px-3 py-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F7F9F8] text-xs font-medium text-[#111C16]"
+                >
+                  Log pain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(APP_ROUTES.TRACKING)}
+                  className="px-3 py-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F7F9F8] text-xs font-medium text-[#B91C1C]"
+                >
+                  Call clinic
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
-      {(workflow.state === 'LANGUAGE' || workflow.state === 'WELCOME') && (
-        <LanguageWelcomeScreen
-          mode={workflow.state}
-          language={activeLanguage}
-          pt={pt}
-          onSelectLanguage={handleLanguageSelect}
-          onContinueFromLanguage={handleContinueFromLanguage}
-          onBackToLanguage={() => dispatch({ type: 'GO_TO_LANGUAGE' })}
-          onAcknowledgeWelcome={() => dispatch({ type: 'ACKNOWLEDGE_WELCOME' })}
-        />
+      {/* Today's Plan View */}
+      {patientTopTab === 'plan' && (
+        <div className="space-y-5" data-testid="screen-p03-plan">
+          <div>
+            <h2 className="text-2xl font-bold text-[#111C16]">
+              {activeLanguage === 'hi' ? 'आज की योजना' : "Today's plan"}
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5">
+              {plan?.assignedExercises.length ?? 0} exercise
+              {(plan?.assignedExercises.length ?? 0) === 1 ? '' : 's'} recommended by your doctor
+              {plan?.durationDays ? ` · ${plan.durationDays} days` : ''}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-8 space-y-4">
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+                <div className="text-sm font-semibold text-[#111C16]">
+                  {activeLanguage === 'hi'
+                    ? 'अभी आपका दर्द कैसा है?'
+                    : 'How is your pain right now?'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[0, 2, 4, 6, 8, 10].map((val) => {
+                    const active = selectedPainQuick === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setSelectedPainQuick(val)}
+                        className={`w-11 h-11 rounded-lg text-sm font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#146C43] text-white border-[#146C43]'
+                            : 'bg-[#F7F9F8] text-[#111C16] border-[#E5EAE7] hover:bg-[#E6F4EC]'
+                        }`}
+                      >
+                        {val}
+                      </button>
+                    );
+                  })}
+                </div>
+                {plan && selectedPainQuick >= plan.painStopThreshold && (
+                  <Alert
+                    tone="danger"
+                    title="Pain Above Safety Threshold"
+                    description={`Your pain (${selectedPainQuick}/10) is at or above your doctor's stop threshold (${plan.painStopThreshold}/10). Please rest and contact your doctor before exercising.`}
+                  />
+                )}
+              </div>
+
+              <div className="space-y-3" data-testid="patient-todays-plan-rows">
+                {(plan?.assignedExercises ?? []).map((ex, idx) => {
+                  const isHold = ex.trackingDefinition.mode === 'hold';
+                  const isDone = completedTodayIds.has(ex.exerciseId);
+                  const goalText = isHold
+                    ? `hold ${ex.trackingDefinition.holdSeconds ?? 3} seconds`
+                    : `${ex.trackingDefinition.repGoal ?? 10} reps`;
+                  const isFirst = idx === 0;
+                  const blockedByPain = Boolean(
+                    plan && selectedPainQuick >= plan.painStopThreshold
+                  );
+                  return (
+                    <div
+                      key={ex.exerciseId}
+                      className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                        isFirst
+                          ? 'bg-[#E6F4EC] border-[#C6E6D2]'
+                          : 'bg-white border-[#E5EAE7]'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-sm font-bold text-[#111C16] flex items-center gap-2">
+                          <span>{ex.displayName}</span>
+                          {isDone && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6F4EC] text-[#146C43] text-[11px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {activeLanguage === 'hi' ? 'पूर्ण' : 'Done'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#4B5563]">
+                          {goalText}
+                          {plan?.durationDays ? ` · ${plan.durationDays} days plan` : ''}
+                        </div>
+                      </div>
+                      {isDone ? (
+                        <span
+                          className="px-4 py-2 rounded-lg bg-[#E6F4EC] border border-[#B7DEC7] text-[#146C43] text-xs font-semibold inline-flex items-center gap-1.5"
+                          data-testid={`patient-start-exercise-${ex.exerciseId}`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{activeLanguage === 'hi' ? 'पूर्ण (Done)' : 'Done'}</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={blockedByPain}
+                          onClick={() =>
+                            navigate(
+                              `${APP_ROUTES.TRACKING}?exerciseId=${encodeURIComponent(ex.exerciseId)}`
+                            )
+                          }
+                          data-testid={`patient-start-exercise-${ex.exerciseId}`}
+                          className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                        >
+                          {activeLanguage === 'hi' ? 'शुरू करें' : 'Start'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-[#6B7280]">
+                Plan set by your doctor. Stop if pain increases.
+              </p>
+            </div>
+
+            <div className="lg:col-span-4 bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+              <div className="text-sm font-bold text-[#111C16]">Set up your laptop camera</div>
+              <div className="divide-y divide-[#F0F3F1] text-xs text-[#4B5563]">
+                <p className="py-2">Place the laptop on a table, screen tilted slightly up</p>
+                <p className="py-2">Stand or sit about 2 meters away</p>
+                <p className="py-2">Keep your whole arm or leg in view</p>
+                <p className="py-2">Use a bright room, with light in front of you</p>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
-      {(workflow.state === 'CONSENT' || workflow.state === 'EXIT') && (
-        <ConsentScreen
-          mode={workflow.state}
-          pt={pt}
-          initialCameraConsent={workflow.cameraConsentGranted}
-          initialDerivedDataConsent={workflow.derivedDataConsentGranted}
-          onSubmitConsent={handleSubmitConsent}
-          onExitWithoutConsent={() => dispatch({ type: 'EXIT_AT_CONSENT' })}
-          onReturnToConsent={() => dispatch({ type: 'RETURN_TO_CONSENT' })}
-          onBackToWelcome={() => dispatch({ type: 'GO_TO_LANGUAGE' })}
-        />
-      )}
-
-      {(workflow.state === 'PLAN' ||
-        workflow.state === 'EMPTY_PLAN' ||
-        workflow.state === 'LOAD_ERROR') && (
-        <AssignedPlanScreen
-          pt={pt}
-          loading={planLoading}
-          state={workflow.state}
-          plan={workflow.plan}
-          onRetryLoad={handleRetryPlan}
-          onSelectExercise={(exerciseId) =>
-            dispatch({ type: 'SELECT_EXERCISE', exerciseId })
-          }
-          onViewProgress={handleOpenProgress}
-        />
-      )}
-
-      {(workflow.state === 'PRE_CHECK' || workflow.state === 'SAFETY_BLOCKED') &&
-        workflow.plan &&
-        workflow.selectedExercise && (
-          <PreSessionPainScreen
-            mode={workflow.state}
-            pt={pt}
-            plan={workflow.plan}
-            selectedExercise={workflow.selectedExercise}
-            errorCode={workflow.errorCode}
-            onSubmitPrePain={(painRating) =>
-              dispatch({ type: 'SUBMIT_PRE_PAIN', painRating })
-            }
-            onBackToPlan={handleReturnToPlan}
-          />
-        )}
-
-      {(workflow.state === 'CAMERA_SETUP' ||
-        workflow.state === 'READY' ||
-        workflow.state === 'SETUP_ERROR') &&
-        workflow.selectedExercise && (
-          <CameraSetupScreen
-            mode={workflow.state}
-            pt={pt}
-            selectedExercise={workflow.selectedExercise}
-            snapshot={snapshot}
-            setupStarted={setupStarted}
-            isMockController={isMockController}
-            errorCode={workflow.errorCode}
-            videoRef={videoRef}
-            canvasRef={canvasRef}
-            onStartCameraSetup={() => void handleStartCameraSetup()}
-            onStartExercise={handleStartExercise}
-            onRetrySetup={() => void handleRetryCameraSetup()}
-            onStopSetup={() => void freezeAndStopController('stop', 'user_stopped')}
-            onBackToPlan={handleReturnToPlan}
-            canSwitchTrackingMode={!externalController}
-            onSwitchTrackingMode={handleSwitchTrackingMode}
-            onDemoSimulate={handleDemoSetupSimulate}
-          />
-        )}
-
-      {(workflow.state === 'ACTIVE' ||
-        workflow.state === 'PAUSED' ||
-        workflow.state === 'TRACKING_DEGRADED' ||
-        workflow.state === 'GOAL_REACHED' ||
-        workflow.state === 'STOPPED') &&
-        workflow.selectedExercise && (
-          <ActiveExerciseScreen
-            mode={workflow.state}
-            pt={pt}
-            selectedExercise={workflow.selectedExercise}
-            snapshot={snapshot}
-            stopReason={workflow.stopReason}
-            resumeBlockedReason={resumeBlockedReason}
-            isMockController={isMockController}
-            voiceMuted={voiceMuted}
-            voiceAvailableForLanguage={voiceAvailableForLanguage}
-            videoRef={videoRef}
-            canvasRef={canvasRef}
-            onPause={handlePauseExercise}
-            onResume={() => void handleResumeExercise()}
-            onStop={(reason) => void freezeAndStopController('stop', reason)}
-            onProceedToPostPain={() => dispatch({ type: 'PROCEED_TO_POST_CHECK' })}
-            onToggleVoiceMute={handleToggleVoiceMute}
-            onReplayVoice={handleReplayVoice}
-            onDemoAction={handleDemoSessionAction}
-          />
-        )}
-
-      {workflow.state === 'POST_CHECK' &&
-        workflow.plan &&
-        workflow.selectedExercise && (
-          <PostSessionPainScreen
-            pt={pt}
-            plan={workflow.plan}
-            selectedExercise={workflow.selectedExercise}
-            stopReason={workflow.stopReason}
-            errorCode={workflow.errorCode}
-            onSubmitPostPain={handleSubmitPostPain}
-          />
-        )}
-
-      {workflow.state === 'SUMMARY' && (
-        <SessionSummaryScreen
-          pt={pt}
-          language={activeLanguage}
-          selectedExercise={workflow.selectedExercise}
-          sessionRecord={workflow.sessionRecord}
-          trackingResult={workflow.trackingResult}
-          prePainRating={workflow.prePainRating}
-          postPainRating={workflow.postPainRating}
-          painAlert={workflow.painAlert}
-          stopReason={workflow.stopReason}
-          derivedDataConsentGranted={workflow.derivedDataConsentGranted}
-          saveStatus={workflow.saveStatus}
-          onRetrySave={() => {
-            if (workflow.sessionRecord) {
-              void persistRecordOnce(workflow.sessionRecord);
-            }
-          }}
-          onViewProgress={handleOpenProgress}
-          onBackToPlan={handleReturnToPlan}
-        />
-      )}
-
-      {workflow.state === 'PROGRESS' && (
+      {/* Progress View */}
+      {patientTopTab === 'progress' && (
         <ProgressScreen
           pt={pt}
           language={activeLanguage}
           loading={progressLoading}
           error={progressError}
           sessions={progressSessions}
-          hasLatestSummary={workflow.sessionRecord !== null}
+          hasLatestSummary={false}
           onRetry={() => void loadProgressSessions()}
-          onBackToPlan={handleReturnToPlan}
-          onBackToSummary={() => dispatch({ type: 'OPEN_SUMMARY' })}
+          onBackToPlan={() => setPatientTopTab('plan')}
+          onBackToSummary={() => setPatientTopTab('home')}
         />
       )}
-
-      <MedicalDisclaimerBanner t={t} />
     </Container>
   );
 };

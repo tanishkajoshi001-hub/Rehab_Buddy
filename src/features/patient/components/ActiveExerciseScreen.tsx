@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Mic,
   Pause,
   Play,
   RefreshCw,
@@ -18,8 +19,15 @@ import type {
   PatientExerciseAssignment,
   TrackingSnapshot,
 } from '../../../shared/contracts';
+import { backendClient } from '../../../shared/adapters/backendClient';
 import { Alert, Button, Card } from '../../../shared/ui';
 import type { PatientTranslations } from '../../i18n';
+import {
+  isSpeechRecognitionSupported,
+  listenForSpokenReply,
+  playCoachAudio,
+} from '../../i18n/elevenLabsCoach';
+import { ExerciseReferenceVideoCard } from '../../rehab-tracking/components/ExerciseReferenceVideoCard';
 
 export interface ActiveExerciseScreenProps {
   mode: 'ACTIVE' | 'PAUSED' | 'TRACKING_DEGRADED' | 'GOAL_REACHED' | 'STOPPED';
@@ -155,6 +163,72 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
     return pt.p07.stoppedBodyUser;
   };
 
+  const [coachStatusText, setCoachStatusText] = useState<string | null>(null);
+  const [listeningPain, setListeningPain] = useState<boolean>(false);
+  const [painTranscript, setPainTranscript] = useState<string>('');
+
+  const handlePlayExerciseIntro = async () => {
+    try {
+      const res = await backendClient.getCoachIntro({
+        exerciseId: selectedExercise.exerciseId,
+        language: 'en',
+        withAudio: !voiceMuted,
+      });
+      setCoachStatusText(res.text);
+      if (!voiceMuted) {
+        await playCoachAudio(res.audioBase64, res.text, 'en');
+      }
+    } catch {
+      setCoachStatusText('Could not reach AI Voice Coach.');
+    }
+  };
+
+  const handleEvaluatePainTranscript = async (transcriptText: string) => {
+    if (!transcriptText.trim()) return;
+    try {
+      const res = await backendClient.submitCoachPainCheck({
+        transcript: transcriptText.trim(),
+        exerciseId: selectedExercise.exerciseId,
+        painStopThreshold: 7,
+        language: 'en',
+        withAudio: !voiceMuted,
+      });
+      setCoachStatusText(res.replyText);
+      if (!voiceMuted) {
+        await playCoachAudio(res.audioBase64, res.replyText, 'en');
+      }
+      if (res.shouldStop) {
+        onStop('safety_stop_pain');
+      }
+    } catch {
+      setCoachStatusText('Could not evaluate pain check-in.');
+    }
+  };
+
+  const handleVoicePainCheck = async () => {
+    const promptText =
+      'Are you feeling any pain right now? Tell me from 0 to 10, or say how your arm feels.';
+    setCoachStatusText(promptText);
+    if (!voiceMuted) {
+      await playCoachAudio(null, promptText, 'en');
+    }
+    if (!isSpeechRecognitionSupported()) {
+      return;
+    }
+    setListeningPain(true);
+    try {
+      const spoken = await listenForSpokenReply('en');
+      setPainTranscript(spoken);
+      await handleEvaluatePainTranscript(spoken);
+    } catch (err) {
+      setCoachStatusText(
+        err instanceof Error ? err.message : 'No speech detected. You can type your pain level below.'
+      );
+    } finally {
+      setListeningPain(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5 pb-4" data-testid="screen-p06-active-session">
       <Card className="flex flex-col gap-5">
@@ -204,9 +278,9 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
           )}
         </div>
 
-        {/* Mounted tracking surface + live controller counters */}
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 items-start">
-          <div className="lg:col-span-3 w-full min-w-0 relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+        {/* Mounted 70% camera + 30% reference exercise video side by side */}
+        <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-stretch">
+          <div className="lg:col-span-7 w-full min-w-0 relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
             <video
               ref={videoRef}
               playsInline
@@ -229,7 +303,20 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-2 flex flex-col justify-between gap-4">
+          <div className="lg:col-span-3 min-w-0">
+            <ExerciseReferenceVideoCard
+              exerciseId={selectedExercise.exerciseId}
+              exerciseName={exerciseName}
+              demoAssetPath={selectedExercise.demoAssetPath}
+              repGoal={repGoal}
+              holdSeconds={holdSeconds}
+            />
+          </div>
+        </div>
+
+        {/* Live controller counters & AI voice coaching */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-12 flex flex-col justify-between gap-4">
             {/* Live metrics sourced strictly from controller snapshot */}
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
               <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-4">
@@ -271,18 +358,22 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
               </div>
             </div>
 
-            {/* Short corrective guidance mapped from feedbackCode + voice controls */}
+            {/* Short corrective guidance mapped from feedbackCode + voice controls (Images 5 & 6) */}
             <div
               role="status"
               aria-live="polite"
-              className="rounded-2xl bg-slate-950/90 border border-brand-800/50 p-4 space-y-3"
+              className={`rounded-2xl border p-4 space-y-3 ${
+                snapshot.formStatus === 'incorrect' || snapshot.formStatus === 'needs-adjustment'
+                  ? 'bg-[#FDECEC] border-[#F8B4B4] text-[#B91C1C]'
+                  : 'bg-[#E6F4EC] border-[#C6E6D2] text-[#146C43]'
+              }`}
               data-testid="p06-guidance"
             >
               <div className="space-y-1">
-                <span className="text-xs font-semibold uppercase tracking-wider text-brand-300">
+                <span className="text-[11px] font-bold uppercase tracking-wider opacity-80">
                   {pt.p06.guidanceLabel}
                 </span>
-                <p className="text-base font-medium text-white leading-snug">{guidanceText}</p>
+                <p className="text-base font-bold leading-snug">{guidanceText}</p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -294,9 +385,9 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
                   data-testid="p06-voice-mute-toggle"
                 >
                   {voiceMuted ? (
-                    <VolumeX className="w-4 h-4 text-amber-300" aria-hidden="true" />
+                    <VolumeX className="w-4 h-4 text-amber-600" aria-hidden="true" />
                   ) : (
-                    <Volume2 className="w-4 h-4 text-brand-300" aria-hidden="true" />
+                    <Volume2 className="w-4 h-4 text-[#146C43]" aria-hidden="true" />
                   )}
                   <span>
                     {voiceMuted ? pt.p06.voiceUnmuteButton : pt.p06.voiceMuteButton}
@@ -313,14 +404,57 @@ export const ActiveExerciseScreen: React.FC<ActiveExerciseScreenProps> = ({
                   <Volume2 className="w-4 h-4" aria-hidden="true" />
                   <span>{pt.p06.voiceReplayButton}</span>
                 </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void handlePlayExerciseIntro()}
+                  data-testid="p06-coach-intro-btn"
+                >
+                  <Volume2 className="w-4 h-4 text-[#146C43]" aria-hidden="true" />
+                  <span>How to do it (AI)</span>
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={listeningPain}
+                  onClick={() => void handleVoicePainCheck()}
+                  data-testid="p06-coach-pain-btn"
+                >
+                  <Mic className="w-4 h-4 text-[#146C43]" aria-hidden="true" />
+                  <span>{listeningPain ? 'Listening...' : 'Pain Check (Voice)'}</span>
+                </Button>
               </div>
 
+              {coachStatusText && (
+                <div className="rounded-lg bg-white/90 border border-[#D8E0DB] p-2.5 text-xs text-[#111C16] space-y-2">
+                  <p>{coachStatusText}</p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={painTranscript}
+                      onChange={(e) => setPainTranscript(e.target.value)}
+                      placeholder="Type pain (e.g. 3/10 or sharp pain)"
+                      className="flex-1 px-2.5 py-1 rounded border border-[#D8E0DB] bg-white text-xs text-[#111C16]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleEvaluatePainTranscript(painTranscript)}
+                      className="px-2.5 py-1 rounded bg-[#146C43] text-white text-xs font-semibold"
+                    >
+                      Send
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {!voiceAvailableForLanguage ? (
-                <p className="text-xs text-amber-200/90" data-testid="p06-voice-unavailable">
+                <p className="text-xs text-amber-800" data-testid="p06-voice-unavailable">
                   {pt.p06.voiceUnavailableNote}
                 </p>
               ) : voiceMuted ? (
-                <p className="text-xs text-slate-400" data-testid="p06-voice-muted">
+                <p className="text-xs text-[#4B5563]" data-testid="p06-voice-muted">
                   {pt.p06.voiceMutedNote}
                 </p>
               ) : null}

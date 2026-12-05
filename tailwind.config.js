@@ -26,7 +26,9 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        sans: ['Inter', 'Roboto', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['Oswald', 'Impact', 'sans-serif'],
+        body: ['Roboto', 'Inter', 'system-ui', 'sans-serif'],
       }
     },
   },

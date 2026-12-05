@@ -12,6 +12,7 @@ export interface DoctorPatientSummaryDTO {
   patientId: PatientId;
   displayName: string;
   assignedPlanId: string | null;
+  accessCode?: string | null;
   lastSessionAt: IsoTimestamp | null;
   adherencePercent: number | null;
   latestPainRating: number | null;
@@ -43,6 +44,7 @@ export interface DoctorPlanSaveResult {
   outcome: DoctorPlanSaveOutcome;
   durableStorage: boolean;
   warningCode?: 'MEMORY_FALLBACK_VOLATILE' | 'PENDING_CLOUD_SYNC';
+  accessCode?: string | null;
 }
 
 export interface PendingSyncFlushResult {
@@ -50,6 +52,18 @@ export interface PendingSyncFlushResult {
   failedPermanent: number;
   remaining: number;
   lastErrorMessage?: string;
+}
+
+export interface CreatePatientInput {
+  displayName: string;
+  age?: number;
+  email?: string;
+  injuryFocus?: string;
+  side?: 'left' | 'right';
+  exerciseId?: string;
+  repGoal?: number;
+  durationDays?: number;
+  exercises?: Array<{ exerciseId: string; repGoal?: number; side?: 'left' | 'right' }>;
 }
 
 /**
@@ -62,6 +76,7 @@ export interface DoctorDataPort {
   getPatientSessions(patientId: PatientId): Promise<PatientSessionRecord[]>;
   getPatientPlan(patientId: PatientId): Promise<PatientPlan | null>;
   savePatientPlan(update: DoctorPlanUpdateDTO): Promise<DoctorPlanSaveResult | void>;
+  addPatient?(input: CreatePatientInput): Promise<DoctorPatientSummaryDTO>;
   flushPendingPlanSync?(doctorId?: DoctorId): Promise<PendingSyncFlushResult>;
   getPendingPlanSyncIds?(): string[];
 }

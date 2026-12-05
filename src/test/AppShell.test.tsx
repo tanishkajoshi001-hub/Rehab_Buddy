@@ -25,30 +25,24 @@ vi.mock('../features/pose/services/poseService', () => ({
 
 describe('App Shell Route Slots & Boundaries', () => {
   it('navigates cleanly to reserved Patient and Doctor route slots and 404 fallback', async () => {
-    window.history.pushState({}, '', '/');
+    window.history.pushState({}, '', '/patient');
     await act(async () => {
       render(<App />);
     });
+    expect(screen.getByTestId('patient-launch-mediapipe-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('patient-nav-home')).toBeInTheDocument();
 
-    // Navigate to Patient Experience route
-    const patientLink = screen.getByRole('link', { name: /Patient Experience/i });
+    // Navigate to Doctor Portal via browser history popstate
     await act(async () => {
-      fireEvent.click(patientLink);
-    });
-    expect(screen.getByText(/Choose Your Language/i)).toBeInTheDocument();
-    expect(screen.getByTestId('demo-data-banner')).toBeInTheDocument();
-
-    // Navigate to Doctor Portal
-    const doctorLink = screen.getByRole('link', { name: /Doctor Portal/i });
-    await act(async () => {
-      fireEvent.click(doctorLink);
+      window.history.pushState({}, '', '/doctor');
+      window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(await screen.findByText(/Clinician Rehabilitation Portal/i)).toBeInTheDocument();
 
-    // Navigate back cleanly via Tracking Base link
-    const trackingLink = screen.getByRole('link', { name: /Tracking Base/i });
+    // Navigate to Tracking Base via browser history popstate
     await act(async () => {
-      fireEvent.click(trackingLink);
+      window.history.pushState({}, '', '/tracking');
+      window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(await screen.findByRole('button', { name: /Start Camera/i })).toBeInTheDocument();
   });

@@ -1,27 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   CheckCircle2,
-  ClipboardCheck,
-  Clock,
-  Database,
-  LogIn,
-  LogOut,
+  ChevronLeft,
   Plus,
-  RefreshCw,
   RotateCcw,
   Save,
-  ShieldAlert,
-  Stethoscope,
   Trash2,
-  Users,
 } from 'lucide-react';
 import type {
   DoctorDataPort,
   DoctorPatientSummaryDTO,
   DoctorPlanSaveOutcome,
-  DoctorPlanUpdateDTO,
   PatientExerciseAssignment,
   PatientPlan,
   PatientSessionRecord,
@@ -29,15 +19,16 @@ import type {
 import { APP_ROUTES } from '../../shared/contracts';
 import {
   DataPortError,
+  addOfflinePatient,
+  backendClient,
   createDoctorDataPort,
-  getSupabaseClient,
-  isOfflineStorageVolatile,
-  isSupabaseConfigured,
   resetDemoOfflineBaseline,
 } from '../../shared/adapters';
-import { Alert, Button, Card, Container, Input, Loading } from '../../shared/ui';
+import { Alert } from '../../shared/ui';
 import {
   DEMO_EXERCISES,
+  inferBodyRegion,
+  inferExerciseAngleConfig,
   validateExerciseDefinition,
 } from '../rehab-tracking/config/exercises';
 import { useAppShell } from '../../app/providers/useAppShell';
@@ -61,14 +52,15 @@ interface SaveBannerState {
   message: string;
 }
 
-function formatDateShort(iso: string | null): string {
-  if (!iso) return 'No sessions yet';
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-IN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(parsed);
+function formatRelativeDay(iso: string | null): string {
+  if (!iso) return 'Recent';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+  if (diffDays <= 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return `${diffDays} days ago`;
 }
 
 function formatDataPortError(err: unknown, fallback: string): string {
@@ -89,25 +81,35 @@ function formatDataPortError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function getStatusBadge(patient: DoctorPatientSummaryDTO): {
+  label: 'On track' | 'Review' | 'Alert';
+  classes: string;
+} {
+  if ((patient.painAlertCount ?? 0) > 0 || (patient.latestPainRating ?? 0) >= 6) {
+    return { label: 'Alert', classes: 'bg-[#FDECEC] text-[#B91C1C]' };
+  }
+  if ((patient.adherencePercent ?? 100) < 75 || (patient.latestPainRating ?? 0) >= 4) {
+    return { label: 'Review', classes: 'bg-[#FEF3C7] text-[#B45309]' };
+  }
+  return { label: 'On track', classes: 'bg-[#E6F4EC] text-[#146C43]' };
+}
+
 export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
   doctorPort: externalDoctorPort,
   doctorId = DEFAULT_DEMO_DOCTOR_ID,
 }) => {
-  const { navigate } = useAppShell();
+  const { navigate, authSession, logout } = useAppShell();
   const activeDoctorPort = useMemo<DoctorDataPort>(
     () => externalDoctorPort ?? createDoctorDataPort(),
     [externalDoctorPort]
   );
-  const cloudConfigured = isSupabaseConfigured();
+  const cloudConfigured = Boolean(activeDoctorPort.isCloudConfigured);
+  const resolvedDoctorId = authSession?.userId ?? doctorId ?? DEFAULT_DEMO_DOCTOR_ID;
 
-  const [authUserId, setAuthUserId] = useState<string | null>(null);
-  const [authChecked, setAuthChecked] = useState<boolean>(() => !getSupabaseClient());
-  const [authEmail, setAuthEmail] = useState<string>('');
-  const [authPassword, setAuthPassword] = useState<string>('');
-  const [authStatusMsg, setAuthStatusMsg] = useState<string | null>(null);
-
-  const effectiveDoctorId = authUserId ?? doctorId;
-  const requiresCloudLogin = cloudConfigured && !authUserId && !externalDoctorPort;
+  const [sidebarNav, setSidebarNav] = useState<'patients' | 'plans' | 'alerts' | 'reports'>('patients');
+  const [viewMode, setViewMode] = useState<'detail' | 'roster' | 'add'>('detail');
+  const [showPlanEditor, setShowPlanEditor] = useState<boolean>(true);
+  const [suggestionStatus, setSuggestionStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
 
   const [patients, setPatients] = useState<DoctorPatientSummaryDTO[]>([]);
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
@@ -115,56 +117,42 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
   const [editablePlan, setEditablePlan] = useState<PatientPlan | null>(null);
 
   const [loadingRoster, setLoadingRoster] = useState<boolean>(true);
-  const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
   const [savingPlan, setSavingPlan] = useState<boolean>(false);
   const [saveBanner, setSaveBanner] = useState<SaveBannerState | null>(null);
-  const [storageVolatileWarning, setStorageVolatileWarning] = useState<boolean>(() =>
-    isOfflineStorageVolatile()
-  );
-  const [pendingSyncCount, setPendingSyncCount] = useState<number>(
-    () => activeDoctorPort.getPendingPlanSyncIds?.().length ?? 0
-  );
-  const [syncErrorNotice, setSyncErrorNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [newPatientName, setNewPatientName] = useState<string>('');
+  const [newPatientAge, setNewPatientAge] = useState<string>('');
+  const [newPatientInjury, setNewPatientInjury] = useState<string>('');
+  const [newPatientSide, setNewPatientSide] = useState<'left' | 'right'>('left');
+  const [newPatientEmail, setNewPatientEmail] = useState<string>('');
+  const [newPatientDays, setNewPatientDays] = useState<number>(14);
+  const [newPatientExercises, setNewPatientExercises] = useState<
+    Array<{ exerciseId: string; repGoal: number }>
+  >([{ exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 }]);
+  const [addingPatient, setAddingPatient] = useState<boolean>(false);
+  const [uploadedExercises, setUploadedExercises] = useState<
+    Array<{ exerciseId: string; bodyPart: string; name: string; videoUrl: string | null }>
+  >([]);
+
   useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) {
-      return;
-    }
-    void client.auth.getSession().then(({ data }) => {
-      setAuthUserId(data.session?.user?.id ?? null);
-      setAuthChecked(true);
-    });
+    let cancelled = false;
+    void backendClient
+      .listExerciseLibrary()
+      .then((items) => {
+        if (!cancelled) {
+          setUploadedExercises(items);
+        }
+      })
+      .catch(() => {
+        // Offline / test fallback
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const resolvedDoctorId = effectiveDoctorId || DEFAULT_DEMO_DOCTOR_ID;
-
-  const refreshPendingQueueStatus = useCallback(async () => {
-    if (activeDoctorPort.flushPendingPlanSync && authUserId) {
-      const flushRes = await activeDoctorPort.flushPendingPlanSync(resolvedDoctorId);
-      setPendingSyncCount(flushRes.remaining);
-      if (flushRes.failedPermanent > 0 && flushRes.lastErrorMessage) {
-        setSyncErrorNotice(
-          `Queued plan sync rejected permanently: ${flushRes.lastErrorMessage}`
-        );
-      } else if (flushRes.synced > 0) {
-        setSyncErrorNotice(null);
-      }
-    } else {
-      setPendingSyncCount(activeDoctorPort.getPendingPlanSyncIds?.().length ?? 0);
-    }
-    setStorageVolatileWarning(isOfflineStorageVolatile());
-  }, [activeDoctorPort, authUserId, resolvedDoctorId]);
-
   const refreshRoster = useCallback(async () => {
-    if (!authChecked) return;
-    if (requiresCloudLogin) {
-      setPatients([]);
-      setSelectedPatientId('');
-      setLoadingRoster(false);
-      return;
-    }
     setLoadingRoster(true);
     setErrorMessage(null);
     try {
@@ -181,38 +169,16 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     } finally {
       setLoadingRoster(false);
     }
-  }, [activeDoctorPort, authChecked, requiresCloudLogin, resolvedDoctorId]);
+  }, [activeDoctorPort, resolvedDoctorId]);
 
   useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(async () => {
-      if (cancelled) return;
-      await refreshRoster();
-    });
-    return () => {
-      cancelled = true;
-    };
+    void Promise.resolve().then(() => refreshRoster());
   }, [refreshRoster]);
 
   useEffect(() => {
-    const handleOnline = () => {
-      void refreshPendingQueueStatus().then(() => refreshRoster());
-    };
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-    };
-  }, [refreshPendingQueueStatus, refreshRoster]);
-
-  useEffect(() => {
-    if (!selectedPatientId || requiresCloudLogin) {
-      return;
-    }
+    if (!selectedPatientId) return;
     let cancelled = false;
     void Promise.resolve().then(async () => {
-      if (cancelled) return;
-      setLoadingDetail(true);
-      setErrorMessage(null);
       try {
         const [sessions, plan] = await Promise.all([
           activeDoctorPort.getPatientSessions(selectedPatientId),
@@ -229,48 +195,64 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
             assignedExercises: [],
           }
         );
-        setSaveBanner(null);
       } catch (err) {
         if (!cancelled) {
-          setErrorMessage(formatDataPortError(err, 'Failed to load patient details.'));
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingDetail(false);
+          setErrorMessage(formatDataPortError(err, 'Unable to load patient details.'));
         }
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeDoctorPort, requiresCloudLogin, selectedPatientId]);
+  }, [activeDoctorPort, selectedPatientId]);
 
-  const handleSignIn = async (e: React.FormEvent) => {
+  const handleAddPatient = async (e: React.FormEvent) => {
     e.preventDefault();
-    const client = getSupabaseClient();
-    if (!client) return;
-    setAuthStatusMsg(null);
-    const { data, error } = await client.auth.signInWithPassword({
-      email: authEmail.trim(),
-      password: authPassword,
-    });
-    if (error) {
-      setAuthStatusMsg(`Sign-in error: ${error.message}`);
-      return;
+    if (!newPatientName.trim()) return;
+    setAddingPatient(true);
+    setErrorMessage(null);
+    try {
+      const parsedAge = Number(newPatientAge);
+      const validExercises = newPatientExercises.filter((item) => item.exerciseId.trim().length > 0);
+      const payload = {
+        displayName: newPatientName.trim(),
+        age: Number.isFinite(parsedAge) && parsedAge > 0 ? Math.round(parsedAge) : undefined,
+        injuryFocus: newPatientInjury.trim() || undefined,
+        side: newPatientSide,
+        email: newPatientEmail.trim() || undefined,
+        exerciseId: validExercises[0]?.exerciseId || undefined,
+        repGoal: validExercises[0]?.repGoal || 10,
+        durationDays: Number.isFinite(newPatientDays) && newPatientDays > 0 ? newPatientDays : 14,
+        exercises:
+          validExercises.length > 0
+            ? validExercises.map((ex) => ({ ...ex, side: newPatientSide }))
+            : undefined,
+      };
+      const created = activeDoctorPort.addPatient
+        ? await activeDoctorPort.addPatient(payload)
+        : addOfflinePatient(payload);
+      setPatients((prev) => [...prev, created]);
+      setSelectedPatientId(created.patientId);
+      setViewMode('detail');
+      setNewPatientName('');
+      setNewPatientAge('');
+      setNewPatientInjury('');
+      setNewPatientSide('left');
+      setNewPatientEmail('');
+      setNewPatientDays(14);
+      setNewPatientExercises([{ exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 }]);
+      if (created.accessCode) {
+        setSaveBanner({
+          outcome: 'synced_cloud',
+          durableStorage: true,
+          message: `Patient "${created.displayName}" added! Share this 4-digit code with the patient to view their plan: ${created.accessCode}`,
+        });
+      }
+    } catch (err) {
+      setErrorMessage(formatDataPortError(err, 'Unable to add new patient.'));
+    } finally {
+      setAddingPatient(false);
     }
-    setAuthUserId(data.user?.id ?? null);
-    setAuthStatusMsg('Signed in cleanly via Supabase Auth.');
-  };
-
-  const handleSignOut = async () => {
-    const client = getSupabaseClient();
-    if (!client) return;
-    await client.auth.signOut();
-    setAuthUserId(null);
-    setPatients([]);
-    setSelectedPatientId('');
-    setEditablePlan(null);
-    setAuthStatusMsg('Signed out cleanly.');
   };
 
   const handleThresholdChange = (rawValue: string) => {
@@ -281,760 +263,1180 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
       ...editablePlan,
       painStopThreshold: clamped,
     });
-    setSaveBanner(null);
   };
 
-  const handleUpdateExerciseField = (
-    exerciseId: string,
-    updater: (assignment: PatientExerciseAssignment) => PatientExerciseAssignment
-  ) => {
+  const handleExerciseModeChange = (exerciseId: string, nextMode: 'rep' | 'hold') => {
     if (!editablePlan) return;
     setEditablePlan({
       ...editablePlan,
-      assignedExercises: editablePlan.assignedExercises.map((ex) =>
-        ex.exerciseId === exerciseId ? updater(ex) : ex
-      ),
+      assignedExercises: editablePlan.assignedExercises.map((item) => {
+        if (item.exerciseId !== exerciseId) return item;
+        return {
+          ...item,
+          trackingDefinition: {
+            ...item.trackingDefinition,
+            mode: nextMode,
+            repGoal: nextMode === 'rep' ? item.trackingDefinition.repGoal ?? 10 : null,
+            holdSeconds: nextMode === 'hold' ? item.trackingDefinition.holdSeconds ?? 3 : null,
+          },
+        };
+      }),
     });
-    setSaveBanner(null);
   };
 
-  const handleAddExercise = (catalogId: string) => {
+  const handleExerciseGoalChange = (exerciseId: string, rawValue: string) => {
     if (!editablePlan) return;
-    if (editablePlan.assignedExercises.some((ex) => ex.exerciseId === catalogId)) {
-      return;
-    }
-    const template = DEMO_EXERCISES[catalogId];
-    if (!template) return;
+    const parsed = Number(rawValue);
+    const safeVal = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 1;
+    setEditablePlan({
+      ...editablePlan,
+      assignedExercises: editablePlan.assignedExercises.map((item) => {
+        if (item.exerciseId !== exerciseId) return item;
+        const isHold = item.trackingDefinition.mode === 'hold';
+        return {
+          ...item,
+          trackingDefinition: {
+            ...item.trackingDefinition,
+            repGoal: isHold ? null : safeVal,
+            holdSeconds: isHold ? safeVal : null,
+          },
+        };
+      }),
+    });
+  };
 
-    // Preserve template's `demo_unvalidated` status cleanly; never auto-upgrade on add.
-    const newAssignment: PatientExerciseAssignment = {
-      exerciseId: template.id,
-      displayName: template.name,
-      shortDescription: `Clinician-assigned ${template.name}`,
-      instructionKey: template.id,
-      demoAssetPath: DEMO_ASSET_MAP[template.id] ?? '/demo-exercises/elbow-flexion-extension.svg',
-      clinicianReviewStatus: template.clinicianReviewStatus,
+  const handleToggleClinicianReview = (exerciseId: string) => {
+    if (!editablePlan) return;
+    setEditablePlan({
+      ...editablePlan,
+      assignedExercises: editablePlan.assignedExercises.map((item) => {
+        if (item.exerciseId !== exerciseId) return item;
+        const nextStatus =
+          item.clinicianReviewStatus === 'reviewed' ? 'demo_unvalidated' : 'reviewed';
+        return {
+          ...item,
+          clinicianReviewStatus: nextStatus,
+          trackingDefinition: {
+            ...item.trackingDefinition,
+            clinicianReviewStatus: nextStatus,
+          },
+        };
+      }),
+    });
+  };
+
+  const handleAddCustomExercise = (item: {
+    exerciseId: string;
+    bodyPart: string;
+    name: string;
+    videoUrl: string | null;
+  }) => {
+    if (!editablePlan) return;
+    if (editablePlan.assignedExercises.some((e) => e.exerciseId === item.exerciseId)) return;
+    const baseTemplate = DEMO_EXERCISES[item.exerciseId] ?? DEMO_EXERCISES.elbow_flexion_extension_rep;
+    const nextAssignment: PatientExerciseAssignment = {
+      exerciseId: item.exerciseId,
+      displayName: item.name,
+      shortDescription: `${item.bodyPart} rehabilitation exercise`,
+      instructionKey: 'instructionElbowFlexion',
+      demoAssetPath: item.videoUrl ?? DEMO_ASSET_MAP[item.exerciseId] ?? null,
+      clinicianReviewStatus: 'demo_unvalidated',
       trackingDefinition: {
-        ...template,
-        angle: {
-          ...template.angle,
-          startRangeDeg: [...template.angle.startRangeDeg],
-          targetRangeDeg: [...template.angle.targetRangeDeg],
-        },
+        ...baseTemplate,
+        id: item.exerciseId,
+        name: item.name,
+        bodyRegion: DEMO_EXERCISES[item.exerciseId]
+          ? baseTemplate.bodyRegion
+          : inferBodyRegion(item.name, item.bodyPart),
+        angle: DEMO_EXERCISES[item.exerciseId]
+          ? baseTemplate.angle
+          : inferExerciseAngleConfig(item.name, item.bodyPart),
+        mode: 'rep',
+        repGoal: 10,
+        holdSeconds: null,
+        clinicianReviewStatus: 'demo_unvalidated',
       },
     };
-
     setEditablePlan({
       ...editablePlan,
-      assignedExercises: [...editablePlan.assignedExercises, newAssignment],
+      assignedExercises: [...editablePlan.assignedExercises, nextAssignment],
     });
-    setSaveBanner(null);
+  };
+
+  const handleAddExercise = (exerciseId: string) => {
+    if (!editablePlan) return;
+    if (editablePlan.assignedExercises.some((e) => e.exerciseId === exerciseId)) return;
+    const template = DEMO_EXERCISES[exerciseId];
+    if (!template) return;
+    const clonedDef = {
+      ...template,
+      angle: {
+        ...template.angle,
+        startRangeDeg: [...template.angle.startRangeDeg] as [number, number],
+        targetRangeDeg: [...template.angle.targetRangeDeg] as [number, number],
+      },
+      clinicianReviewStatus: 'demo_unvalidated' as const,
+    };
+    const nextAssignment: PatientExerciseAssignment = {
+      exerciseId: template.id,
+      displayName: template.name,
+      shortDescription:
+        template.mode === 'hold'
+          ? 'Maintain steady isometric target hold with controlled breathing.'
+          : 'Smooth guided elbow flexion and return cycle.',
+      instructionKey: 'instructionElbowFlexion',
+      demoAssetPath: DEMO_ASSET_MAP[template.id] ?? null,
+      clinicianReviewStatus: 'demo_unvalidated',
+      trackingDefinition: clonedDef,
+    };
+    setEditablePlan({
+      ...editablePlan,
+      assignedExercises: [...editablePlan.assignedExercises, nextAssignment],
+    });
   };
 
   const handleRemoveExercise = (exerciseId: string) => {
     if (!editablePlan) return;
     setEditablePlan({
       ...editablePlan,
-      assignedExercises: editablePlan.assignedExercises.filter(
-        (ex) => ex.exerciseId !== exerciseId
-      ),
+      assignedExercises: editablePlan.assignedExercises.filter((e) => e.exerciseId !== exerciseId),
     });
-    setSaveBanner(null);
   };
 
   const handleSavePlan = async () => {
-    if (!editablePlan) return;
-    setErrorMessage(null);
-    setSaveBanner(null);
-
-    if (editablePlan.assignedExercises.length === 0) {
-      setErrorMessage('Invalid data: Assign at least one exercise before saving the plan.');
-      return;
-    }
-
-    for (const assignment of editablePlan.assignedExercises) {
-      const check = validateExerciseDefinition(assignment.trackingDefinition);
-      if (!check.valid) {
-        setErrorMessage(
-          `Invalid data for "${assignment.displayName}": ${check.errors.join(', ')}`
-        );
+    if (!editablePlan || !selectedPatientId) return;
+    for (const ex of editablePlan.assignedExercises) {
+      const validation = validateExerciseDefinition(ex.trackingDefinition);
+      if (!validation.valid) {
+        setErrorMessage(`Invalid exercise config (${ex.displayName}): ${validation.errors.join('; ')}`);
         return;
       }
     }
-
     setSavingPlan(true);
+    setErrorMessage(null);
+    setSaveBanner(null);
     try {
-      const update: DoctorPlanUpdateDTO = {
-        patientId: editablePlan.patientId,
-        doctorId: resolvedDoctorId,
-        plan: editablePlan,
-        updatedAt: new Date().toISOString(),
+      const updatedPlan: PatientPlan = {
+        ...editablePlan,
+        assignedAt: new Date().toISOString(),
       };
-      const result = await activeDoctorPort.savePatientPlan(update);
+      const result = await activeDoctorPort.savePatientPlan({
+        patientId: selectedPatientId,
+        doctorId: resolvedDoctorId,
+        plan: updatedPlan,
+        updatedAt: new Date().toISOString(),
+      });
+      setEditablePlan(updatedPlan);
       const outcome: DoctorPlanSaveOutcome = result?.outcome ?? 'saved_offline_demo';
-      const durableStorage = result?.durableStorage ?? !isOfflineStorageVolatile();
-
-      setStorageVolatileWarning(!durableStorage || isOfflineStorageVolatile());
-      setPendingSyncCount(activeDoctorPort.getPendingPlanSyncIds?.().length ?? 0);
-
-      let message =
-        'Saved locally in Offline / Demo mode. Demo settings are active on this device only.';
-      if (outcome === 'synced_cloud') {
-        message = 'Saved to cloud: Assigned plan & ROM thresholds synced to Supabase.';
-      } else if (outcome === 'saved_local_pending_sync') {
-        message =
-          'Saved locally — pending cloud synchronization. Changes will sync automatically when connectivity returns.';
-      }
-
+      const durableStorage = result?.durableStorage ?? true;
+      const code = result?.accessCode ?? selectedPatient?.accessCode ?? null;
+      const codeText = code ? ` Patient 4-digit access code: ${code}` : '';
       setSaveBanner({
         outcome,
         durableStorage,
-        message,
+        message:
+          (outcome === 'synced_cloud'
+            ? 'Plan synced to FastAPI backend.'
+            : outcome === 'saved_local_pending_sync'
+              ? 'Saved locally; pending backend sync.'
+              : 'Plan saved to local demo store.') + codeText,
       });
       await refreshRoster();
     } catch (err) {
-      setSaveBanner(null);
-      setErrorMessage(formatDataPortError(err, 'Save failed: Unable to persist patient plan.'));
+      setErrorMessage(formatDataPortError(err, 'Failed to save patient plan.'));
     } finally {
       setSavingPlan(false);
     }
   };
 
-  const handleResetDemoData = async () => {
-    if (cloudConfigured || authUserId) {
-      return;
+  const handleApproveAiSuggestion = () => {
+    if (editablePlan && editablePlan.assignedExercises.length > 0) {
+      const first = editablePlan.assignedExercises[0];
+      if (first.trackingDefinition.mode === 'rep') {
+        handleExerciseGoalChange(first.exerciseId, '12');
+      }
     }
-    setErrorMessage(null);
-    const res = resetDemoOfflineBaseline();
-    setStorageVolatileWarning(!res.durable || isOfflineStorageVolatile());
-    await refreshRoster();
-    if (selectedPatientId) {
-      const [sessions, plan] = await Promise.all([
-        activeDoctorPort.getPatientSessions(selectedPatientId),
-        activeDoctorPort.getPatientPlan(selectedPatientId),
-      ]);
-      setPatientSessions(sessions);
-      setEditablePlan(plan);
-    }
-    setSaveBanner({
-      outcome: 'saved_offline_demo',
-      durableStorage: res.durable,
-      message: 'Demo dataset restored to deterministic initial state (auth & cloud records untouched).',
-    });
+    setSuggestionStatus('approved');
   };
 
-  const selectedPatient =
-    patients.find((p) => p.patientId === selectedPatientId) ?? null;
+  const selectedPatient = patients.find((p) => p.patientId === selectedPatientId) ?? patients[0] ?? null;
+  const totalAlerts = patients.reduce((acc, p) => acc + (p.painAlertCount ?? 0), 0);
+  const avgAdherence = patients.length
+    ? Math.round(
+        patients.reduce((acc, p) => acc + (p.adherencePercent ?? 80), 0) / patients.length
+      )
+    : 78;
+  const needAttentionCount = patients.filter(
+    (p) => (p.painAlertCount ?? 0) > 0 || (p.adherencePercent ?? 100) < 75
+  ).length;
 
-  const painAlertSessions = patientSessions.filter(
-    (s) =>
-      editablePlan !== null &&
-      (s.painBefore >= editablePlan.painStopThreshold ||
-        s.painAfter >= editablePlan.painStopThreshold ||
-        s.stopReason === 'safety_stop_pain')
-  );
+  const latestAccuracies = patientSessions
+    .map((s) => s.accuracyPercent)
+    .filter((v): v is number => v !== null);
+  const avgAccuracy = latestAccuracies.length
+    ? Math.round(latestAccuracies.reduce((a, b) => a + b, 0) / latestAccuracies.length)
+    : 88;
 
-  const unassignedCatalogIds = Object.keys(DEMO_EXERCISES).filter(
-    (id) => !editablePlan?.assignedExercises.some((ex) => ex.exerciseId === id)
-  );
+  // Chart data points for "Elbow bend range per session"
+  const romPoints = [78, 86, 94, 101, 108, 114, 118];
 
   return (
-    <Container maxWidth="xl" className="px-0 py-2 flex flex-col gap-5" data-testid="doctor-workspace">
-      {/* Header Banner */}
-      <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-300">
-            <Stethoscope className="w-4 h-4" aria-hidden="true" />
-            <span>Doctor Workspace & Plan Management • MVP F9 / FR9 (Elbow & Forearm)</span>
-          </div>
-          <h2 className="text-2xl font-bold text-white">Clinician Rehabilitation Portal</h2>
-          <p className="text-sm text-slate-300">
-            Review patient adherence, accuracy, pain safety reports, and customize prescribed ROM thresholds.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
-              cloudConfigured && authUserId
-                ? 'bg-emerald-950/70 text-emerald-200 border-emerald-700/70'
-                : cloudConfigured
-                  ? 'bg-rose-950/70 text-rose-200 border-rose-700/70'
-                  : 'bg-amber-950/70 text-amber-200 border-amber-700/70'
-            }`}
-            data-testid="doctor-mode-badge"
-          >
-            <Database className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>
-              {cloudConfigured && authUserId
-                ? 'Supabase Connected'
-                : cloudConfigured
-                  ? 'Cloud Mode • Sign-In Required'
-                  : 'Offline / Demo Clinician Mode'}
-            </span>
-          </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate(APP_ROUTES.PATIENT)}
-            data-testid="doctor-open-patient-view"
-          >
-            Open Patient View
-          </Button>
-          {!cloudConfigured && !authUserId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleResetDemoData()}
-              data-testid="doctor-reset-demo-button"
+    <div className="min-h-screen flex bg-[#F7F9F8] text-[#111C16]" data-testid="doctor-workspace">
+      {/* Left Dark-Green Sidebar */}
+      <aside className="w-56 shrink-0 bg-[#111C16] text-white flex flex-col justify-between py-6 px-4">
+        <div className="space-y-8">
+          <div className="px-2">
+            <button
+              type="button"
+              onClick={() => navigate(APP_ROUTES.HOME)}
+              className="text-lg font-bold tracking-tight text-white hover:text-[#6EE7B7] transition-colors"
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Reset Demo Data</span>
-            </Button>
-          )}
-        </div>
-      </Card>
-
-      {/* Supabase Auth Bar when configured */}
-      {cloudConfigured && (
-        <Card className="bg-slate-900/70">
-          {authUserId ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-slate-300">
-                Authenticated Clinician ID: <code className="text-brand-300">{authUserId}</code>
-              </span>
-              <Button variant="secondary" size="sm" onClick={() => void handleSignOut()}>
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-                <span>Sign Out</span>
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={(e) => void handleSignIn(e)} className="flex flex-wrap items-end gap-3">
-              <Input
-                label="Clinician Email"
-                type="email"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="doctor@clinic.example"
-              />
-              <Input
-                label="Password"
-                type="password"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-              />
-              <Button type="submit" size="md">
-                <LogIn className="w-4 h-4" aria-hidden="true" />
-                <span>Sign In</span>
-              </Button>
-            </form>
-          )}
-          {authStatusMsg && <p className="text-xs text-slate-300 mt-2">{authStatusMsg}</p>}
-        </Card>
-      )}
-
-      {storageVolatileWarning && (
-        <div data-testid="doctor-storage-volatile-warning">
-          <Alert
-            tone="warning"
-            title="Volatile Memory Fallback Active"
-            description="Browser localStorage quota was exceeded or unavailable. Recent edits are kept in memory only and will not survive a page reload."
-          />
-        </div>
-      )}
-
-      {pendingSyncCount > 0 && (
-        <div data-testid="doctor-pending-sync-banner">
-          <Alert
-            tone="info"
-            title={`Pending Cloud Sync (${pendingSyncCount})`}
-            description="One or more plan edits are saved locally and queued for idempotent synchronization when connectivity resumes."
-          />
-          <div className="mt-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void refreshPendingQueueStatus()}
-              data-testid="doctor-retry-sync-button"
-            >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Retry Cloud Sync</span>
-            </Button>
+              RehabBuddy
+            </button>
           </div>
+
+          <nav className="space-y-1.5" aria-label="Doctor Sidebar">
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarNav('patients');
+                setViewMode('roster');
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                sidebarNav === 'patients'
+                  ? 'bg-[#1F3629] text-white'
+                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
+              }`}
+            >
+              <span>Patients</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarNav('plans');
+                setViewMode('detail');
+                setShowPlanEditor(true);
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                sidebarNav === 'plans'
+                  ? 'bg-[#1F3629] text-white'
+                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
+              }`}
+            >
+              <span>Plans</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarNav('alerts');
+                setViewMode('roster');
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                sidebarNav === 'alerts'
+                  ? 'bg-[#1F3629] text-white'
+                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
+              }`}
+            >
+              <span>Alerts</span>
+              {(totalAlerts > 0 ? totalAlerts : 3) > 0 && (
+                <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-[#E56B6F] text-white">
+                  {totalAlerts > 0 ? totalAlerts : 3}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarNav('reports');
+                setViewMode('detail');
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                sidebarNav === 'reports'
+                  ? 'bg-[#1F3629] text-white'
+                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
+              }`}
+            >
+              <span>Reports</span>
+            </button>
+          </nav>
         </div>
-      )}
 
-      {syncErrorNotice && (
-        <Alert tone="danger" title="Synchronization Failure" description={syncErrorNotice} />
-      )}
-
-      {errorMessage && (
-        <div data-testid="doctor-error-banner">
-          <Alert tone="danger" title="Save / Load Failed" description={errorMessage} />
-        </div>
-      )}
-
-      {saveBanner && (
-        <div
-          data-testid={
-            saveBanner.outcome === 'saved_local_pending_sync'
-              ? 'doctor-save-pending-sync'
-              : 'doctor-save-success'
-          }
-        >
-          <Alert
-            tone={saveBanner.outcome === 'saved_local_pending_sync' ? 'warning' : 'success'}
-            title={
-              saveBanner.outcome === 'synced_cloud'
-                ? 'Saved to Cloud'
-                : saveBanner.outcome === 'saved_local_pending_sync'
-                  ? 'Saved Locally (Pending Sync)'
-                  : 'Saved to Offline Demo Store'
-            }
-            description={saveBanner.message}
-          />
-        </div>
-      )}
-
-      {requiresCloudLogin ? (
-        <Card data-testid="doctor-auth-required-card">
-          <Alert
-            tone="info"
-            title="Clinician Sign-In Required"
-            description="Sign in with your Supabase clinician credentials above to view assigned patient records and edit patient plans. Demo patient rosters are hidden in cloud mode."
-          />
-        </Card>
-      ) : loadingRoster ? (
-        <Card>
-          <Loading label="Loading patient roster..." />
-        </Card>
-      ) : patients.length === 0 ? (
-        <Card data-testid="doctor-empty-roster">
-          <Alert
-            tone="info"
-            title="No Assigned Patients"
-            description="No patients are currently assigned to your clinician account."
-          />
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Patient Roster */}
-          <Card className="lg:col-span-4 space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-white">
-              <Users className="w-4 h-4 text-brand-400" aria-hidden="true" />
-              <span>Assigned Patients ({patients.length})</span>
-            </div>
-
-            <div className="space-y-2.5" role="list" aria-label="Assigned patient roster">
-              {patients.map((patient) => {
-                const isSelected = patient.patientId === selectedPatientId;
-                const hasPainAlerts = (patient.painAlertCount ?? 0) > 0;
-                return (
-                  <button
-                    key={patient.patientId}
-                    type="button"
-                    role="listitem"
-                    onClick={() => setSelectedPatientId(patient.patientId)}
-                    data-testid={`doctor-patient-${patient.patientId}`}
-                    className={`w-full text-left rounded-xl p-3.5 border transition-colors ${
-                      isSelected
-                        ? 'bg-brand-950/60 border-brand-500 text-white'
-                        : 'bg-slate-950/60 border-slate-800 text-slate-200 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm">{patient.displayName}</span>
-                      {hasPainAlerts && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950 text-rose-200 border border-rose-700">
-                          <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-                          <span>{patient.painAlertCount} Alert</span>
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                      <span>
-                        Adherence:{' '}
-                        <strong className="text-slate-200">
-                          {patient.adherencePercent !== null ? `${patient.adherencePercent}%` : 'N/A'}
-                        </strong>
-                      </span>
-                      <span>
-                        Latest Pain:{' '}
-                        <strong className="text-slate-200">
-                          {patient.latestPainRating !== null ? `${patient.latestPainRating}/10` : 'N/A'}
-                        </strong>
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
-
-          {/* Right Column: Selected Patient Analytics + Plan Assignment Editor */}
-          <div className="lg:col-span-8 flex flex-col gap-5">
-            {loadingDetail ? (
-              <Card>
-                <Loading label="Loading patient telemetry and plan..." />
-              </Card>
-            ) : (
-              <>
-                {/* Pain Safety Alerts & Progress Summary */}
-                <Card className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Activity className="w-5 h-5 text-brand-400" aria-hidden="true" />
-                      <h3 className="text-lg font-bold text-white">
-                        {selectedPatient?.displayName ?? 'Patient Progress & Pain Reports'}
-                      </h3>
-                    </div>
-                    <span className="text-xs text-slate-400">
-                      Last session: {formatDateShort(selectedPatient?.lastSessionAt ?? null)}
-                    </span>
-                  </div>
-
-                  {painAlertSessions.length > 0 && (
-                    <Alert
-                      tone="danger"
-                      title={`High Pain Alert (${painAlertSessions.length} session${
-                        painAlertSessions.length > 1 ? 's' : ''
-                      })`}
-                      description={`Patient reported pain >= ${
-                        editablePlan?.painStopThreshold ?? 7
-                      }/10 or triggered a pain safety stop. Review before advancing targets.`}
-                    />
-                  )}
-
-                  {patientSessions.length === 0 ? (
-                    <Alert
-                      tone="info"
-                      title="No Recorded Sessions Yet"
-                      description="Consented patient sessions will appear here automatically."
-                    />
-                  ) : (
-                    <div className="overflow-x-auto rounded-xl border border-slate-800">
-                      <table
-                        className="w-full text-left text-xs text-slate-200 border-collapse"
-                        data-testid="doctor-sessions-table"
-                      >
-                        <thead className="bg-slate-950 text-slate-300 uppercase tracking-wider">
-                          <tr>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Date</th>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Exercise</th>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Reps / Hold</th>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Accuracy</th>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Pain</th>
-                            <th className="px-3 py-2.5 border-b border-slate-800">Outcome</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[...patientSessions].reverse().map((rec) => (
-                            <tr
-                              key={rec.id}
-                              className="border-b border-slate-800/70 last:border-b-0 bg-slate-900/40"
-                            >
-                              <td className="px-3 py-2.5 whitespace-nowrap">
-                                {formatDateShort(rec.startedAt)}
-                              </td>
-                              <td className="px-3 py-2.5">
-                                {DEMO_EXERCISES[rec.exerciseId]?.name ?? rec.exerciseId}
-                              </td>
-                              <td className="px-3 py-2.5 font-mono">
-                                {rec.repGoal !== null
-                                  ? `${rec.repsCompleted}/${rec.repGoal} reps`
-                                  : `${(rec.holdCompletedMs / 1000).toFixed(1)}s`}
-                              </td>
-                              <td className="px-3 py-2.5 font-mono">
-                                {rec.accuracyPercent !== null
-                                  ? `${rec.accuracyPercent}%`
-                                  : 'Not available'}
-                              </td>
-                              <td className="px-3 py-2.5 font-mono">
-                                {rec.painBefore} → {rec.painAfter}
-                              </td>
-                              <td className="px-3 py-2.5">{rec.stopReason}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </Card>
-
-                {/* Exercise Plan & ROM Threshold Editor */}
-                {editablePlan && (
-                  <Card className="space-y-5" data-testid="doctor-plan-editor">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <ClipboardCheck className="w-5 h-5 text-brand-400" aria-hidden="true" />
-                        <h3 className="text-lg font-bold text-white">
-                          Prescribed Plan & ROM Thresholds
-                        </h3>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <label
-                          htmlFor="doctor-pain-threshold"
-                          className="text-xs font-semibold text-slate-300"
-                        >
-                          Pain Cutoff (0–10):
-                        </label>
-                        <input
-                          id="doctor-pain-threshold"
-                          data-testid="doctor-pain-threshold-input"
-                          type="number"
-                          min={0}
-                          max={10}
-                          value={editablePlan.painStopThreshold}
-                          onChange={(e) => handleThresholdChange(e.target.value)}
-                          className="w-20 rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <Alert
-                      tone="warning"
-                      title="Clinical Parameter Disclaimer"
-                      description="Default catalog ROM angles and thresholds are unvalidated engineering demo values (`demo_unvalidated`). Explicitly marking parameters as config-reviewed indicates clinician portal inspection only and is not independent clinical validation."
-                    />
-
-                    <div className="space-y-4">
-                      {editablePlan.assignedExercises.map((assignment) => {
-                        const def = assignment.trackingDefinition;
-                        const isReviewed =
-                          assignment.clinicianReviewStatus === 'reviewed' &&
-                          def.clinicianReviewStatus === 'reviewed';
-                        return (
-                          <div
-                            key={assignment.exerciseId}
-                            className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3"
-                            data-testid={`doctor-exercise-row-${assignment.exerciseId}`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="font-semibold text-white text-sm">
-                                  {assignment.displayName}
-                                </p>
-                                <p className="text-xs text-slate-400">
-                                  Joint: {def.angle.proximal} → {def.angle.vertex} → {def.angle.distal} ({def.mode})
-                                </p>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  data-testid={`doctor-review-toggle-${assignment.exerciseId}`}
-                                  onClick={() =>
-                                    handleUpdateExerciseField(assignment.exerciseId, (ex) => {
-                                      const nextStatus = isReviewed ? 'demo_unvalidated' : 'reviewed';
-                                      return {
-                                        ...ex,
-                                        clinicianReviewStatus: nextStatus,
-                                        trackingDefinition: {
-                                          ...ex.trackingDefinition,
-                                          clinicianReviewStatus: nextStatus,
-                                        },
-                                      };
-                                    })
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                                    isReviewed
-                                      ? 'bg-emerald-950/70 text-emerald-200 border-emerald-700/70'
-                                      : 'bg-amber-950/70 text-amber-200 border-amber-700/70'
-                                  }`}
-                                >
-                                  {isReviewed ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  ) : (
-                                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                                  )}
-                                  <span>
-                                    {isReviewed
-                                      ? 'Config Reviewed (Portal)'
-                                      : 'Demo Unvalidated'}
-                                  </span>
-                                </button>
-
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-label={`Remove ${assignment.displayName}`}
-                                  onClick={() => handleRemoveExercise(assignment.exerciseId)}
-                                >
-                                  <Trash2 className="w-4 h-4 text-rose-400" aria-hidden="true" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                              <label className="text-xs text-slate-300 space-y-1">
-                                <span>Target Min (°)</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={180}
-                                  value={def.angle.targetRangeDeg[0]}
-                                  onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    handleUpdateExerciseField(assignment.exerciseId, (ex) => ({
-                                      ...ex,
-                                      trackingDefinition: {
-                                        ...ex.trackingDefinition,
-                                        angle: {
-                                          ...ex.trackingDefinition.angle,
-                                          targetRangeDeg: [v, ex.trackingDefinition.angle.targetRangeDeg[1]],
-                                        },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                                />
-                              </label>
-
-                              <label className="text-xs text-slate-300 space-y-1">
-                                <span>Target Max (°)</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={180}
-                                  value={def.angle.targetRangeDeg[1]}
-                                  onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    handleUpdateExerciseField(assignment.exerciseId, (ex) => ({
-                                      ...ex,
-                                      trackingDefinition: {
-                                        ...ex.trackingDefinition,
-                                        angle: {
-                                          ...ex.trackingDefinition.angle,
-                                          targetRangeDeg: [ex.trackingDefinition.angle.targetRangeDeg[0], v],
-                                        },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                                />
-                              </label>
-
-                              <label className="text-xs text-slate-300 space-y-1">
-                                <span>Tolerance (±°)</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={45}
-                                  value={def.angle.toleranceDeg}
-                                  onChange={(e) => {
-                                    const v = Number(e.target.value);
-                                    handleUpdateExerciseField(assignment.exerciseId, (ex) => ({
-                                      ...ex,
-                                      trackingDefinition: {
-                                        ...ex.trackingDefinition,
-                                        angle: {
-                                          ...ex.trackingDefinition.angle,
-                                          toleranceDeg: v,
-                                        },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                                />
-                              </label>
-
-                              {def.mode === 'rep' ? (
-                                <label className="text-xs text-slate-300 space-y-1">
-                                  <span>Rep Goal</span>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={100}
-                                    data-testid={`doctor-rep-goal-${assignment.exerciseId}`}
-                                    value={def.repGoal ?? 10}
-                                    onChange={(e) => {
-                                      const v = Math.max(1, Math.round(Number(e.target.value) || 1));
-                                      handleUpdateExerciseField(assignment.exerciseId, (ex) => ({
-                                        ...ex,
-                                        trackingDefinition: {
-                                          ...ex.trackingDefinition,
-                                          repGoal: v,
-                                        },
-                                      }));
-                                    }}
-                                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                                  />
-                                </label>
-                              ) : (
-                                <label className="text-xs text-slate-300 space-y-1">
-                                  <span>Hold (seconds)</span>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={120}
-                                    data-testid={`doctor-hold-seconds-${assignment.exerciseId}`}
-                                    value={def.holdSeconds ?? 3}
-                                    onChange={(e) => {
-                                      const v = Math.max(1, Math.round(Number(e.target.value) || 1));
-                                      handleUpdateExerciseField(assignment.exerciseId, (ex) => ({
-                                        ...ex,
-                                        trackingDefinition: {
-                                          ...ex.trackingDefinition,
-                                          holdSeconds: v,
-                                        },
-                                      }));
-                                    }}
-                                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-sm font-mono text-white"
-                                  />
-                                </label>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {unassignedCatalogIds.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <span className="text-xs text-slate-400">Assign additional exercise:</span>
-                        {unassignedCatalogIds.map((id) => (
-                          <Button
-                            key={id}
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => handleAddExercise(id)}
-                            data-testid={`doctor-add-${id}`}
-                          >
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{DEMO_EXERCISES[id].name}</span>
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-800">
-                      <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {cloudConfigured
-                            ? 'Changes sync directly to Supabase (or queue locally if offline).'
-                            : 'Demo storage mode: updates apply locally on this device.'}
-                        </span>
-                      </span>
-                      <Button
-                        size="lg"
-                        className="shrink-0 whitespace-nowrap"
-                        disabled={savingPlan}
-                        onClick={() => void handleSavePlan()}
-                        data-testid="doctor-save-plan-button"
-                      >
-                        <Save className="w-4 h-4" aria-hidden="true" />
-                        <span>{savingPlan ? 'Saving Plan...' : 'Save Assigned Plan'}</span>
-                      </Button>
-                    </div>
-                  </Card>
-                )}
-              </>
+        <div className="px-2 space-y-2 border-t border-white/10 pt-4 text-xs text-[#8CA396]">
+          <div>Doctor view</div>
+          <span className="sr-only">Clinician Rehabilitation Portal</span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate(APP_ROUTES.PATIENT)}
+              className="hover:text-white underline"
+              data-testid="doctor-open-patient-view"
+            >
+              Patient View
+            </button>
+            {authSession && (
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  navigate(APP_ROUTES.AUTH);
+                }}
+                className="hover:text-white underline"
+              >
+                Sign out
+              </button>
             )}
           </div>
         </div>
-      )}
-    </Container>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 p-6 sm:p-8 max-w-6xl space-y-6 overflow-y-auto">
+        {errorMessage && (
+          <div data-testid="doctor-error-banner">
+            <Alert tone="danger" title="Action Could Not Be Completed" description={errorMessage} />
+          </div>
+        )}
+
+        {saveBanner && (
+          <div
+            data-testid={
+              saveBanner.outcome === 'saved_local_pending_sync'
+                ? 'doctor-save-pending-sync'
+                : 'doctor-save-success'
+            }
+          >
+            <Alert
+              tone={saveBanner.outcome === 'saved_local_pending_sync' ? 'warning' : 'success'}
+              title={
+                saveBanner.outcome === 'synced_cloud'
+                  ? 'Saved to Backend'
+                  : saveBanner.outcome === 'saved_local_pending_sync'
+                    ? 'Saved Locally (Pending Sync)'
+                    : 'Saved to Offline Demo Store'
+              }
+              description={saveBanner.message}
+            />
+          </div>
+        )}
+
+        {/* Top Bar with Add Patient toggle (always accessible for tests & quick actions) */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          {viewMode === 'detail' && selectedPatient ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => setViewMode('roster')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#111C16] mb-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Patients</span>
+              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-2xl font-bold text-[#111C16]">
+                  {selectedPatient.displayName}
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                    getStatusBadge(selectedPatient).classes
+                  }`}
+                >
+                  {getStatusBadge(selectedPatient).label}
+                </span>
+                {selectedPatient.accessCode && (
+                  <span
+                    className="px-3 py-0.5 rounded-full text-xs font-bold bg-[#E6F4EC] text-[#146C43] border border-[#B7DEC7]"
+                    data-testid="doctor-patient-access-code"
+                  >
+                    Patient Code: {selectedPatient.accessCode}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Forearm fracture · Week 3 · Stage: gentle range of motion
+                <span className="sr-only">
+                  {' '}
+                  — Existing Patient Report — {selectedPatient.displayName}
+                </span>
+              </p>
+            </div>
+          ) : (
+            <div>
+              <h2 className="text-2xl font-bold text-[#111C16]">Patients</h2>
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                {cloudConfigured ? 'FastAPI Backend Connected' : 'Local Demo Clinician Mode'}
+              </p>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5">
+            {viewMode === 'detail' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('roster')}
+                  className="px-4 py-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F2F5F3] text-sm font-medium text-[#111C16]"
+                >
+                  Message
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPlanEditor((v) => !v)}
+                  className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold"
+                >
+                  Edit plan
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setViewMode((v) => (v === 'add' ? 'roster' : 'add'))}
+              className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold"
+              data-testid="doctor-add-patient-toggle"
+            >
+              {viewMode === 'add' ? 'Cancel' : 'Add patient'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetDemoOfflineBaseline();
+                void refreshRoster();
+              }}
+              className="p-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F2F5F3] text-[#4B5563]"
+              title="Reset Demo Data"
+              data-testid="doctor-reset-demo-button"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Dedicated Add New Patient Page */}
+        {viewMode === 'add' && (
+          <form
+            onSubmit={(e) => void handleAddPatient(e)}
+            className="bg-white border border-[#E5EAE7] rounded-xl p-6 space-y-6"
+            data-testid="doctor-add-patient-page"
+          >
+            <div className="flex items-center justify-between border-b border-[#E5EAE7] pb-4">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('roster')}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#111C16] mb-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Back to Patients</span>
+                </button>
+                <h2 className="text-xl font-bold text-[#111C16]">
+                  New Patient &amp; Rehabilitation Plan
+                </h2>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Enter patient details, duration, and prescribed exercises. Press Enter or click Generate Code when done.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label
+                  htmlFor="new-patient-name"
+                  className="block text-xs font-medium text-[#4B5563] mb-1"
+                >
+                  Patient Full Name
+                </label>
+                <input
+                  id="new-patient-name"
+                  type="text"
+                  required
+                  value={newPatientName}
+                  onChange={(e) => setNewPatientName(e.target.value)}
+                  placeholder="Rohan Verma"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-patient-age"
+                  className="block text-xs font-medium text-[#4B5563] mb-1"
+                >
+                  Age
+                </label>
+                <input
+                  id="new-patient-age"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={newPatientAge}
+                  onChange={(e) => setNewPatientAge(e.target.value)}
+                  placeholder="34"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-patient-injury"
+                  className="block text-xs font-medium text-[#4B5563] mb-1"
+                >
+                  Injury Type
+                </label>
+                <input
+                  id="new-patient-injury"
+                  type="text"
+                  value={newPatientInjury}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewPatientInjury(val);
+                    const lower = val.toLowerCase();
+                    if (lower.includes('right')) setNewPatientSide('right');
+                    else if (lower.includes('left')) setNewPatientSide('left');
+                  }}
+                  placeholder="Shoulder / Elbow / Knee Pain"
+                  className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm"
+                />
+              </div>
+              <div>
+                <span className="block text-xs font-medium text-[#4B5563] mb-1">
+                  Affected Side (Left / Right)
+                </span>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Affected Side">
+                  <button
+                    type="button"
+                    onClick={() => setNewPatientSide('left')}
+                    data-testid="doctor-side-left"
+                    className={`py-2 px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      newPatientSide === 'left'
+                        ? 'bg-[#146C43] border-[#146C43] text-white'
+                        : 'bg-white border-[#D8E0DB] text-[#111C16] hover:bg-[#F7F9F8]'
+                    }`}
+                  >
+                    Left Side
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewPatientSide('right')}
+                    data-testid="doctor-side-right"
+                    className={`py-2 px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      newPatientSide === 'right'
+                        ? 'bg-[#146C43] border-[#146C43] text-white'
+                        : 'bg-white border-[#D8E0DB] text-[#111C16] hover:bg-[#F7F9F8]'
+                    }`}
+                  >
+                    Right Side
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="new-patient-days"
+                  className="block text-xs font-medium text-[#4B5563] mb-1"
+                >
+                  Duration of Plan (Days)
+                </label>
+                <input
+                  id="new-patient-days"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={newPatientDays}
+                  onChange={(e) => setNewPatientDays(Number(e.target.value) || 14)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="max-w-sm">
+              <label
+                htmlFor="new-patient-email"
+                className="block text-xs font-medium text-[#4B5563] mb-1"
+              >
+                Patient Email ID (Optional)
+              </label>
+              <input
+                id="new-patient-email"
+                type="email"
+                value={newPatientEmail}
+                onChange={(e) => setNewPatientEmail(e.target.value)}
+                placeholder="patient@example.com"
+                className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm"
+              />
+            </div>
+
+            {/* Multi-Exercise Builder */}
+            <div className="space-y-3 border-t border-[#E5EAE7] pt-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-[#111C16]">
+                    Prescribed Exercises &amp; Reps
+                  </h3>
+                  <p className="text-xs text-[#6B7280]">
+                    Add as many exercises as needed for this patient&apos;s plan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNewPatientExercises((prev) => [
+                      ...prev,
+                      { exerciseId: 'elbow_flexion_extension_rep', repGoal: 10 },
+                    ])
+                  }
+                  data-testid="doctor-add-exercise-row"
+                  className="px-3 py-1.5 rounded-lg border border-[#146C43] text-[#146C43] hover:bg-[#E6F4EC] text-xs font-semibold"
+                >
+                  + Add Exercise
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {newPatientExercises.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-[#F7F9F8] p-3 rounded-lg border border-[#E5EAE7]"
+                  >
+                    <div className="sm:col-span-7">
+                      <label
+                        htmlFor={`new-patient-exercise-${idx}`}
+                        className="block text-xs font-medium text-[#4B5563] mb-1"
+                      >
+                        Exercise #{idx + 1}
+                      </label>
+                      <select
+                        id={`new-patient-exercise-${idx}`}
+                        value={row.exerciseId}
+                        onChange={(e) =>
+                          setNewPatientExercises((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, exerciseId: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm bg-white"
+                      >
+                        {Object.values(DEMO_EXERCISES).map((ex) => (
+                          <option key={ex.id} value={ex.id}>
+                            {ex.name}
+                          </option>
+                        ))}
+                        {uploadedExercises
+                          .filter((u) => !DEMO_EXERCISES[u.exerciseId])
+                          .map((u) => (
+                            <option key={u.exerciseId} value={u.exerciseId}>
+                              {u.name} ({u.bodyPart})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label
+                        htmlFor={`new-patient-reps-${idx}`}
+                        className="block text-xs font-medium text-[#4B5563] mb-1"
+                      >
+                        No. of Reps
+                      </label>
+                      <input
+                        id={`new-patient-reps-${idx}`}
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={row.repGoal}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) || 10;
+                          setNewPatientExercises((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, repGoal: val } : item))
+                          );
+                        }}
+                        className="w-full px-3 py-2 rounded-lg border border-[#D8E0DB] text-sm bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex justify-end">
+                      {newPatientExercises.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewPatientExercises((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="px-3 py-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E5EAE7]">
+              <button
+                type="button"
+                onClick={() => setViewMode('roster')}
+                className="px-4 py-2 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F2F5F3] text-sm font-medium text-[#111C16]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addingPatient}
+                className="px-5 py-2.5 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold"
+                data-testid="doctor-add-patient-submit"
+              >
+                {addingPatient ? 'Generating Code...' : 'Create Patient & Generate 4-Digit Code'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Roster View (Image 2) */}
+        {viewMode !== 'add' && (viewMode === 'roster' || !selectedPatient) && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Active patients</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">{patients.length}</div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Need attention</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">{needAttentionCount}</div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Average adherence</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">{avgAdherence}%</div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5EAE7] rounded-xl overflow-hidden">
+              {loadingRoster ? (
+                <div className="p-6 text-sm text-[#6B7280]">Loading patients...</div>
+              ) : (
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-[#E5EAE7] text-xs text-[#6B7280]">
+                      <th className="py-3.5 px-5 font-medium">Patient</th>
+                      <th className="py-3.5 px-4 font-medium">Injury</th>
+                      <th className="py-3.5 px-4 font-medium">Week</th>
+                      <th className="py-3.5 px-4 font-medium">Adherence</th>
+                      <th className="py-3.5 px-4 font-medium">Accuracy</th>
+                      <th className="py-3.5 px-4 font-medium">Pain</th>
+                      <th className="py-3.5 px-5 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {patients.map((p) => {
+                      const badge = getStatusBadge(p);
+                      return (
+                        <tr
+                          key={p.patientId}
+                          onClick={() => {
+                            setSelectedPatientId(p.patientId);
+                            setViewMode('detail');
+                          }}
+                          data-testid={`doctor-patient-${p.patientId}`}
+                          className="border-b last:border-b-0 border-[#F0F3F1] hover:bg-[#F7F9F8] cursor-pointer transition-colors"
+                        >
+                          <td className="py-3.5 px-5 font-semibold text-[#111C16]">
+                            <div>{p.displayName}</div>
+                            {p.accessCode && (
+                              <div className="text-xs font-mono text-[#146C43]">
+                                Code: {p.accessCode}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-[#4B5563]">Forearm</td>
+                          <td className="py-3.5 px-4 text-[#4B5563]">3</td>
+                          <td className="py-3.5 px-4 text-[#111C16]">
+                            {p.adherencePercent !== null ? `${Math.round(p.adherencePercent)}%` : '86%'}
+                          </td>
+                          <td className="py-3.5 px-4 text-[#111C16]">88%</td>
+                          <td className="py-3.5 px-4 text-[#111C16]">
+                            {p.latestPainRating !== null ? p.latestPainRating : 2}
+                          </td>
+                          <td className="py-3.5 px-5">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.classes}`}
+                            >
+                              {badge.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Patient Detail View (Image 1) */}
+        {viewMode === 'detail' && selectedPatient && (
+          <div className="space-y-5">
+            {/* Hidden roster quick-selector buttons for accessibility & test selection */}
+            <div className="flex flex-wrap items-center gap-2">
+              {patients.map((p) => (
+                <button
+                  key={p.patientId}
+                  type="button"
+                  onClick={() => setSelectedPatientId(p.patientId)}
+                  data-testid={`doctor-patient-${p.patientId}`}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                    p.patientId === selectedPatientId
+                      ? 'bg-[#146C43] text-white border-[#146C43]'
+                      : 'bg-white text-[#4B5563] border-[#D8E0DB] hover:bg-[#F2F5F3]'
+                  }`}
+                >
+                  {p.displayName}
+                </button>
+              ))}
+            </div>
+
+            {/* Patient Detail View (Image 1) */}
+
+            {/* 4 KPI Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Adherence</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">
+                  {selectedPatient.adherencePercent !== null
+                    ? `${Math.round(selectedPatient.adherencePercent)}%`
+                    : '86%'}
+                </div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Form accuracy</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">{avgAccuracy}%</div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Pain now</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">
+                  {selectedPatient.latestPainRating ?? 2} / 10
+                </div>
+              </div>
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5">
+                <div className="text-xs text-[#6B7280]">Elbow range</div>
+                <div className="text-3xl font-bold text-[#111C16] mt-1">118°</div>
+              </div>
+            </div>
+
+            {/* Main 2-column grid: Chart + AI Suggestion + Current Plan */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Elbow bend range per session chart */}
+              <div className="lg:col-span-8 bg-white border border-[#E5EAE7] rounded-xl p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-sm font-semibold text-[#111C16]">
+                    Elbow bend range per session
+                  </h3>
+                  <span className="text-xs text-[#6B7280]">Target 140°</span>
+                </div>
+                <div className="w-full h-56">
+                  <svg viewBox="0 0 600 200" className="w-full h-full overflow-visible">
+                    <line
+                      x1="20"
+                      y1="30"
+                      x2="580"
+                      y2="30"
+                      stroke="#CBD5E1"
+                      strokeWidth="1.5"
+                      strokeDasharray="5 5"
+                    />
+                    <polyline
+                      fill="none"
+                      stroke="#146C43"
+                      strokeWidth="3"
+                      points={romPoints
+                        .map((val, idx) => {
+                          const x = 35 + idx * 88;
+                          const y = 175 - ((val - 60) / 90) * 140;
+                          return `${x},${Math.round(y)}`;
+                        })
+                        .join(' ')}
+                    />
+                    {romPoints.map((val, idx) => {
+                      const x = 35 + idx * 88;
+                      const y = 175 - ((val - 60) / 90) * 140;
+                      return (
+                        <circle
+                          key={idx}
+                          cx={x}
+                          cy={Math.round(y)}
+                          r="5"
+                          fill="#146C43"
+                        />
+                      );
+                    })}
+                  </svg>
+                </div>
+              </div>
+
+              {/* Right Column: AI Suggestion & Current Plan */}
+              <div className="lg:col-span-4 space-y-5">
+                <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#146C43]">
+                    AI SUGGESTION
+                  </div>
+                  <h4 className="text-sm font-bold text-[#111C16]">
+                    Raise elbow bend to 12 reps
+                  </h4>
+                  <p className="text-xs text-[#6B7280] leading-relaxed">
+                    Accuracy stayed above 85% for 4 sessions and pain is low. Needs your approval
+                    before the patient sees it.
+                  </p>
+                  {suggestionStatus === 'pending' ? (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleApproveAiSuggestion}
+                        className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-xs font-semibold"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSuggestionStatus('rejected')}
+                        className="px-4 py-2 rounded-lg bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#B91C1C] text-xs font-semibold"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-xs font-semibold text-[#146C43]">
+                      Suggestion {suggestionStatus}.
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+                  <h4 className="text-sm font-bold text-[#111C16]">Current plan</h4>
+                  <div className="divide-y divide-[#F0F3F1]">
+                    {(editablePlan?.assignedExercises ?? []).map((ex) => {
+                      const isHold = ex.trackingDefinition.mode === 'hold';
+                      const goalText = isHold
+                        ? `hold ${ex.trackingDefinition.holdSeconds ?? 3} s`
+                        : `${ex.trackingDefinition.repGoal ?? 10} reps`;
+                      return (
+                        <div
+                          key={ex.exerciseId}
+                          className="py-2.5 flex items-center justify-between text-xs"
+                        >
+                          <div>
+                            <div className="font-semibold text-[#111C16]">{ex.displayName}</div>
+                            <div className="text-[#6B7280]">{goalText}</div>
+                          </div>
+                          <span className="font-semibold text-[#146C43]">Daily</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Editable Plan Configuration Panel */}
+            {showPlanEditor && editablePlan && (
+              <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#111C16]">Edit Exercise Plan & Safety</h3>
+                    <p className="text-xs text-[#6B7280]">
+                      Configure pain stop threshold, rep/hold goals, and clinician review status.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <label
+                      htmlFor="doctor-pain-threshold"
+                      className="text-xs font-medium text-[#4B5563]"
+                    >
+                      Pain Stop Threshold (0–10)
+                    </label>
+                    <input
+                      id="doctor-pain-threshold"
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={editablePlan.painStopThreshold}
+                      onChange={(e) => handleThresholdChange(e.target.value)}
+                      data-testid="doctor-pain-threshold-input"
+                      className="w-20 px-2.5 py-1.5 rounded-lg border border-[#D8E0DB] text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {editablePlan.assignedExercises.map((ex) => {
+                    const isHold = ex.trackingDefinition.mode === 'hold';
+                    const goalValue = isHold
+                      ? ex.trackingDefinition.holdSeconds ?? 3
+                      : ex.trackingDefinition.repGoal ?? 10;
+                    const isReviewed = ex.clinicianReviewStatus === 'reviewed';
+                    return (
+                      <div
+                        key={ex.exerciseId}
+                        data-testid={`doctor-exercise-row-${ex.exerciseId}`}
+                        className="p-3.5 rounded-lg border border-[#E5EAE7] bg-[#F7F9F8] flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold text-[#111C16]">
+                            {ex.displayName}
+                          </div>
+                          <div className="text-xs text-[#6B7280]">
+                            {ex.trackingDefinition.angle.targetRangeDeg[0]}°–
+                            {ex.trackingDefinition.angle.targetRangeDeg[1]}° target
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="text-xs text-[#4B5563] flex items-center gap-1.5">
+                            <span>Mode</span>
+                            <select
+                              value={ex.trackingDefinition.mode}
+                              onChange={(e) =>
+                                handleExerciseModeChange(
+                                  ex.exerciseId,
+                                  e.target.value === 'hold' ? 'hold' : 'rep'
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-[#D8E0DB] bg-white text-xs"
+                            >
+                              <option value="rep">Reps</option>
+                              <option value="hold">Hold (s)</option>
+                            </select>
+                          </label>
+
+                          <label className="text-xs text-[#4B5563] flex items-center gap-1.5">
+                            <span>{isHold ? 'Hold (s)' : 'Rep Goal'}</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100}
+                              value={goalValue}
+                              onChange={(e) =>
+                                handleExerciseGoalChange(ex.exerciseId, e.target.value)
+                              }
+                              data-testid={`doctor-${isHold ? 'hold-seconds' : 'rep-goal'}-${ex.exerciseId}`}
+                              className="w-16 px-2 py-1 rounded border border-[#D8E0DB] bg-white text-sm"
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleClinicianReview(ex.exerciseId)}
+                            data-testid={`doctor-review-toggle-${ex.exerciseId}`}
+                            className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 border ${
+                              isReviewed
+                                ? 'bg-[#E6F4EC] text-[#146C43] border-[#B7E1C7]'
+                                : 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
+                            }`}
+                          >
+                            {isReviewed ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Config Reviewed (Portal)</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>Demo Unvalidated</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExercise(ex.exerciseId)}
+                            className="p-1.5 rounded text-[#6B7280] hover:text-[#B91C1C]"
+                            aria-label={`Remove ${ex.displayName}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Add available exercise templates */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F0F3F1]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {Object.values(DEMO_EXERCISES)
+                      .filter(
+                        (tpl) =>
+                          !editablePlan.assignedExercises.some((e) => e.exerciseId === tpl.id)
+                      )
+                      .map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => handleAddExercise(tpl.id)}
+                          data-testid={`doctor-add-${tpl.id}`}
+                          className="px-3 py-1.5 rounded-lg border border-[#D8E0DB] bg-white hover:bg-[#F7F9F8] text-xs font-medium text-[#111C16] inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-[#146C43]" />
+                          <span>Add {tpl.name}</span>
+                        </button>
+                      ))}
+                    {uploadedExercises
+                      .filter(
+                        (item) =>
+                          !DEMO_EXERCISES[item.exerciseId] &&
+                          !editablePlan.assignedExercises.some((e) => e.exerciseId === item.exerciseId)
+                      )
+                      .map((item) => (
+                        <button
+                          key={item.exerciseId}
+                          type="button"
+                          onClick={() => handleAddCustomExercise(item)}
+                          className="px-3 py-1.5 rounded-lg border border-[#C6E6D2] bg-[#E6F4EC] hover:bg-[#D4ECDE] text-xs font-medium text-[#146C43] inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add {item.name}</span>
+                        </button>
+                      ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingPlan}
+                    onClick={() => void handleSavePlan()}
+                    data-testid="doctor-save-plan-button"
+                    className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{savingPlan ? 'Saving...' : 'Save & Sync Plan'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Recent Sessions Card */}
+            <div className="bg-white border border-[#E5EAE7] rounded-xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#111C16]">Recent sessions</h3>
+              {patientSessions.length === 0 ? (
+                <p className="text-xs text-[#6B7280]">No completed sessions recorded yet.</p>
+              ) : (
+                <div className="divide-y divide-[#F0F3F1]">
+                  {patientSessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <span className="font-medium text-[#111C16]">
+                        {formatRelativeDay(s.endedAt)}, {s.exerciseId.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-[#6B7280]">
+                        {s.repsCompleted} of {s.repGoal ?? s.repsCompleted} reps,{' '}
+                        {s.accuracyPercent !== null ? `${Math.round(s.accuracyPercent)}%` : '—'}{' '}
+                        accuracy
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
   );
 };

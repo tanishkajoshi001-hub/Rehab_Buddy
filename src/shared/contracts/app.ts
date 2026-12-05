@@ -25,11 +25,23 @@ export type SupportedLanguage = 'en' | 'hi';
  */
 export const APP_ROUTES = {
   HOME: '/',
+  AUTH: '/auth',
   TRACKING: '/tracking',
   WORKBENCH: '/workbench',
   PATIENT: '/patient',
   DOCTOR: '/doctor',
 } as const;
+
+export type AuthRole = 'patient' | 'doctor';
+
+export interface AuthSession {
+  userId: string;
+  displayName: string;
+  email: string;
+  role: AuthRole;
+  signedInAt: IsoTimestamp;
+  isDemo: boolean;
+}
 
 export type AppRoutePath = (typeof APP_ROUTES)[keyof typeof APP_ROUTES];
 

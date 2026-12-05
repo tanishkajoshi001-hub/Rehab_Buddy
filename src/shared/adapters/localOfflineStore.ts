@@ -9,6 +9,9 @@
  */
 
 import type {
+  AuthRole,
+  AuthSession,
+  CreatePatientInput,
   DoctorId,
   DoctorPatientSummaryDTO,
   DoctorPlanUpdateDTO,
@@ -23,6 +26,8 @@ const STORAGE_KEYS = {
   PENDING_SESSION_IDS: 'rehabbuddy.v1.pendingSessionSync',
   PENDING_PLAN_UPDATES: 'rehabbuddy.v1.pendingPlanSync',
   PATIENTS: 'rehabbuddy.v1.patients',
+  AUTH_USERS: 'rehabbuddy.v1.authUsers',
+  AUTH_SESSION: 'rehabbuddy.v1.authSession',
 } as const;
 
 export interface StoredPatientProfile {
@@ -347,6 +352,194 @@ export function listOfflineDoctorPatientSummaries(): DoctorPatientSummaryDTO[] {
       painAlertCount,
     };
   });
+}
+
+export function addOfflinePatient(input: CreatePatientInput): DoctorPatientSummaryDTO {
+  const displayName = input.displayName.trim();
+  if (!displayName) {
+    throw new Error('Patient display name is required.');
+  }
+
+  const profiles = ensureSeededProfiles();
+  const plans = ensureSeededPlans();
+
+  const slug = displayName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24);
+  const patientId = `patient-${slug || 'user'}-${Date.now().toString(36)}`;
+  const nowIso = new Date().toISOString();
+  const planId = `plan-${patientId}`;
+
+  const nextProfiles: StoredPatientProfile[] = [...profiles, { patientId, displayName }];
+  writeJson(STORAGE_KEYS.PATIENTS, nextProfiles);
+
+  const seedPlanTemplate = Object.values(getSeeds().plans)[0];
+  const requestedExercises = input.exercises && input.exercises.length > 0
+    ? input.exercises
+    : input.exerciseId
+      ? [{ exerciseId: input.exerciseId, repGoal: input.repGoal ?? 10 }]
+      : null;
+
+  const templateExercises = seedPlanTemplate?.assignedExercises ?? [];
+  const assignedExercises = requestedExercises
+    ? requestedExercises.map((req) => {
+        const matched = templateExercises.find((t) => t.exerciseId === req.exerciseId) ?? templateExercises[0];
+        if (matched) {
+          return {
+            ...matched,
+            exerciseId: req.exerciseId,
+            trackingDefinition: {
+              ...matched.trackingDefinition,
+              id: req.exerciseId,
+              repGoal: req.repGoal ?? matched.trackingDefinition.repGoal ?? 10,
+            },
+          };
+        }
+        return null;
+      }).filter((x): x is NonNullable<typeof x> => x !== null)
+    : templateExercises.map((ex) => ({ ...ex }));
+
+  const defaultPlan: PatientPlan = {
+    planId,
+    patientId,
+    assignedAt: nowIso,
+    painStopThreshold: seedPlanTemplate?.painStopThreshold ?? 7,
+    assignedExercises,
+  };
+
+  plans[patientId] = defaultPlan;
+  writeJson(STORAGE_KEYS.PLANS, plans);
+
+  const accessCode = String(1000 + Math.floor(Math.random() * 9000));
+
+  return {
+    patientId,
+    displayName,
+    assignedPlanId: planId,
+    accessCode,
+    lastSessionAt: null,
+    adherencePercent: null,
+    latestPainRating: null,
+    painAlertCount: 0,
+  };
+}
+
+export interface StoredLocalUser {
+  userId: string;
+  displayName: string;
+  email: string;
+  password: string;
+  role: AuthRole;
+  createdAt: string;
+}
+
+export function getStoredAuthSession(): AuthSession | null {
+  const read = readJson<AuthSession>(STORAGE_KEYS.AUTH_SESSION);
+  return read.value ?? null;
+}
+
+export function clearStoredAuthSession(): void {
+  memoryFallback.delete(STORAGE_KEYS.AUTH_SESSION);
+  volatileFallbackKeys.delete(STORAGE_KEYS.AUTH_SESSION);
+  try {
+    resolveStorage()?.removeItem(STORAGE_KEYS.AUTH_SESSION);
+  } catch {
+    // Ignore storage removal error
+  }
+}
+
+export function setDemoAuthSession(role: AuthRole, displayName?: string): AuthSession {
+  const session: AuthSession = {
+    userId: role === 'doctor' ? 'demo-doctor-001' : 'demo-patient-001',
+    displayName: displayName?.trim() || (role === 'doctor' ? 'Dr. Demo Clinician' : 'Demo Patient'),
+    email: role === 'doctor' ? 'doctor@rehabbuddy.local' : 'patient@rehabbuddy.local',
+    role,
+    signedInAt: new Date().toISOString(),
+    isDemo: true,
+  };
+  writeJson(STORAGE_KEYS.AUTH_SESSION, session);
+  return session;
+}
+
+export function registerLocalUser(input: {
+  displayName: string;
+  email: string;
+  password: string;
+  role: AuthRole;
+}): AuthSession {
+  const email = input.email.trim().toLowerCase();
+  const displayName = input.displayName.trim();
+  if (!displayName) throw new Error('Full name is required.');
+  if (!email || !email.includes('@')) throw new Error('Valid email is required.');
+  if (input.password.length < 4) throw new Error('Password must be at least 4 characters.');
+
+  const existing = readJson<StoredLocalUser[]>(STORAGE_KEYS.AUTH_USERS).value ?? [];
+  if (existing.some((u) => u.email === email && u.role === input.role)) {
+    throw new Error(`An account for ${email} (${input.role}) already exists. Please sign in.`);
+  }
+
+  const userId = `${input.role}-${Date.now().toString(36)}`;
+  const nextUser: StoredLocalUser = {
+    userId,
+    displayName,
+    email,
+    password: input.password,
+    role: input.role,
+    createdAt: new Date().toISOString(),
+  };
+
+  writeJson(STORAGE_KEYS.AUTH_USERS, [...existing, nextUser]);
+
+  // If registering as a patient, ensure they also appear in the local offline roster
+  if (input.role === 'patient') {
+    const profiles = ensureSeededProfiles();
+    if (!profiles.some((p) => p.displayName.toLowerCase() === displayName.toLowerCase())) {
+      addOfflinePatient({ displayName, email });
+    }
+  }
+
+  const session: AuthSession = {
+    userId,
+    displayName,
+    email,
+    role: input.role,
+    signedInAt: new Date().toISOString(),
+    isDemo: false,
+  };
+  writeJson(STORAGE_KEYS.AUTH_SESSION, session);
+  return session;
+}
+
+export function loginLocalUser(input: {
+  email: string;
+  password: string;
+  role: AuthRole;
+}): AuthSession {
+  const email = input.email.trim().toLowerCase();
+  if (!email) throw new Error('Email is required.');
+  if (!input.password) throw new Error('Password is required.');
+
+  const users = readJson<StoredLocalUser[]>(STORAGE_KEYS.AUTH_USERS).value ?? [];
+  const matched = users.find((u) => u.email === email && u.role === input.role);
+  if (!matched) {
+    throw new Error(`No ${input.role} account found for ${email}. Please create an account first.`);
+  }
+  if (matched.password !== input.password) {
+    throw new Error('Incorrect password.');
+  }
+
+  const session: AuthSession = {
+    userId: matched.userId,
+    displayName: matched.displayName,
+    email: matched.email,
+    role: matched.role,
+    signedInAt: new Date().toISOString(),
+    isDemo: false,
+  };
+  writeJson(STORAGE_KEYS.AUTH_SESSION, session);
+  return session;
 }
 
 export function resetDemoOfflineBaseline(): StorageWriteResult {

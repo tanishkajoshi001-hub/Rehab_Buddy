@@ -7,7 +7,7 @@ import {
   RehabTrackingController,
 } from '../types';
 import { ELBOW_FLEXION_EXTENSION_REP } from '../config/exercises';
-import { PoseDelegate, MappedRehabilitationJoints } from '../../pose/services/poseService';
+import { PoseDelegate, MappedRehabilitationJoints } from '../../../types/pose';
 import {
   RehabTrackingControllerImpl,
   ControllerTelemetryUpdate,
@@ -115,7 +115,7 @@ export const PoseTrackingSurface: React.FC<PoseTrackingSurfaceProps> = ({
       if (nextSnap.status === 'error' && nextSnap.errorCode) {
         setModelError(nextSnap.errorCode);
         setModelLoading(false);
-      } else if (nextSnap.status === 'ready' || nextSnap.status === 'tracking') {
+      } else if (nextSnap.status !== 'idle' && nextSnap.status !== 'initializing') {
         setModelLoading(false);
       }
       onSnapshotUpdate?.(nextSnap);
@@ -144,6 +144,11 @@ export const PoseTrackingSurface: React.FC<PoseTrackingSurfaceProps> = ({
     };
   }, [externalController, defaultController]);
 
+  const definitionRef = useRef(definition);
+  useEffect(() => {
+    definitionRef.current = definition;
+  }, [definition]);
+
   // Attach MediaStream to <video> and run controller lifecycle when camera is active
   useEffect(() => {
     const video = videoRef.current;
@@ -159,17 +164,15 @@ export const PoseTrackingSurface: React.FC<PoseTrackingSurfaceProps> = ({
         setModelError(null);
 
         video!.srcObject = stream;
-        try {
-          await video!.play();
-        } catch (playErr) {
+        void video!.play().catch((playErr) => {
           console.warn('Video auto-play interrupted:', playErr);
-        }
+        });
 
         if (cancelled) return;
 
         try {
           await activeController.attachMedia(video!, canvas!);
-          await activeController.startExercise(definition);
+          await activeController.startExercise(definitionRef.current);
           if (!cancelled) {
             setControllerReady(true);
             setModelLoading(false);
@@ -199,7 +202,7 @@ export const PoseTrackingSurface: React.FC<PoseTrackingSurfaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [stream, cameraState, definition, activeController]);
+  }, [stream, cameraState, definition.id, activeController]);
 
   // Localized / structured form status badge styling
   const getFormStatusBadge = (status: FormStatus) => {
@@ -315,7 +318,7 @@ export const PoseTrackingSurface: React.FC<PoseTrackingSurfaceProps> = ({
         <div className="absolute inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
           <RefreshCw className="w-8 h-8 text-brand-400 animate-spin mb-3" />
           <p className="text-sm font-medium text-slate-300">
-            MediaPipe WASM / PoseLandmarker...
+            Connecting to FastAPI Pose Pipeline...
           </p>
         </div>
       )}
