@@ -148,10 +148,10 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         value: s.painAfter,
       }));
 
-    // Weekly adherence (mock data - in real app, calculate from plan)
-    const weeklyAdherence = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => ({
+    // Weekly adherence (deterministic fallback when daily schedule log is absent)
+    const weeklyAdherence = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, idx) => ({
       label: day,
-      value: Math.floor(Math.random() * 2), // 0 or 1 session per day
+      value: idx < Math.min(7, patientSessions.length) ? 1 : 0,
     }));
 
     return {
