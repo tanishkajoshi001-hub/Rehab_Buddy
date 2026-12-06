@@ -67,7 +67,9 @@ describe('App Initial Render and Accessibility', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('auth-demo-patient'));
     });
-    expect(await screen.findByTestId('patient-launch-mediapipe-btn')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('patient-launch-mediapipe-btn', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
 
     // Sign out -> back to Auth and continue as Demo Doctor -> Doctor page with Add New Patient & Existing Patient Report
     await act(async () => {

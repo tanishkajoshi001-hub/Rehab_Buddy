@@ -16,6 +16,7 @@ import { createPatientDataPort, backendClient } from '../../shared/adapters';
 import { APP_ROUTES, type PatientExerciseAssignment, type TrackingSnapshot } from '../../shared/contracts';
 import { useAppShell } from '../providers/useAppShell';
 import {
+  isCoachAudioPlaying,
   playCelebrationMusic,
   playCoachAudio,
   startContinuousGnaniVoiceListener,
@@ -158,6 +159,7 @@ export const TrackingSlot: React.FC = () => {
   const prefetchedIntroRef = useRef<{ text: string; audioBase64: string | null } | null>(null);
   const lastFeedbackAtRef = useRef<number>(0);
   const lastFeedbackCodeRef = useRef<string | null>(null);
+  const feedbackInFlightRef = useRef<boolean>(false);
   const completionHandledRef = useRef<boolean>(false);
   const sessionSavedRef = useRef<boolean>(false);
   const completedRepsRef = useRef<{ reps: number; holdMs: number; holdGoalMs: number | null }>({
@@ -464,9 +466,15 @@ export const TrackingSlot: React.FC = () => {
     const nowMs = Date.now();
     const currentCode = latestSnapshot.feedbackCode ?? null;
     const isNewFault = currentCode !== null && currentCode !== lastFeedbackCodeRef.current;
-    const cooldownMs = isNewFault ? 2500 : 5000;
+    const cooldownMs = isNewFault ? 6000 : 12000;
 
-    if (needsCorrection && nowMs - lastFeedbackAtRef.current > cooldownMs) {
+    if (
+      needsCorrection &&
+      !feedbackInFlightRef.current &&
+      !isCoachAudioPlaying() &&
+      nowMs - lastFeedbackAtRef.current > cooldownMs
+    ) {
+      feedbackInFlightRef.current = true;
       lastFeedbackAtRef.current = nowMs;
       lastFeedbackCodeRef.current = currentCode;
       void backendClient
@@ -481,13 +489,17 @@ export const TrackingSlot: React.FC = () => {
           repGoal: activeDefinition.repGoal,
           withAudio: !voiceMuted,
         })
-        .then((res) => {
+        .then(async (res) => {
           setCoachMessage(res.text);
           if (!voiceMuted) {
-            void playCoachAudio(res.audioBase64, res.text, language);
+            await playCoachAudio(res.audioBase64, res.text, language);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          feedbackInFlightRef.current = false;
+          lastFeedbackAtRef.current = Date.now();
+        });
     }
   }, [latestSnapshot, cameraState, activeDefinition, language, voiceMuted, latestPainRating, authSession?.userId, stopCamera]);
 
