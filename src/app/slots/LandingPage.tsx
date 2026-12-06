@@ -147,6 +147,114 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
+      {/* 2B. IMPACT NUMBERS & 4-STEP CLOSED-LOOP WORKFLOW */}
+      <section
+        className="py-16 bg-[#101214] border-b border-white/10"
+        data-testid="landing-walkthrough-section"
+      >
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-12">
+          <div className="text-center max-w-3xl mx-auto space-y-2">
+            <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#FFD31D]">
+              {isHi ? 'समस्या और समाधान' : 'Why RehabBuddy & How It Works'}
+            </p>
+            <h3 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-wide text-white">
+              {isHi
+                ? 'क्लिनिक से घर तक सुरक्षित रिकवरी'
+                : 'FROM CLINIC PRESCRIPTION TO SAFE HOME RECOVERY'}
+            </h3>
+            <p className="text-sm text-zinc-300">
+              {isHi
+                ? 'नियंत्रित बायोमैकेनिक्स और दो-तरफ़ा एआई वॉइस एजेंट का संयोजन — बिना किसी हेलुसिनेशन के।'
+                : 'Combining deterministic MediaPipe biomechanics with a two-way Gemini + Gnani voice agent.'}
+            </p>
+          </div>
+
+          {/* Impact Numbers */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                stat: '2.4B+',
+                label: isHi ? 'वैश्विक रिहैब आवश्यकता' : 'Need Rehab Globally',
+                sub: isHi ? 'WHO के अनुसार हर 3 में 1 व्यक्ति' : '1 in 3 people worldwide (WHO)',
+              },
+              {
+                stat: '65–70%',
+                label: isHi ? 'घर पर अभ्यास छोड़ने की दर' : 'Home Drop-Off Rate',
+                sub: isHi ? 'निगरानी के बिना पहले 3 हफ्तों में' : 'Without live supervision',
+              },
+              {
+                stat: '33 pts',
+                label: isHi ? 'लाइव पोस्चर और फॉर्म जांच' : 'Live Pose Landmarks',
+                sub: isHi ? 'झुकाव, कंधा, कोहनी और घुटना जांच' : 'Catches lean, hike, drift & speed',
+              },
+              {
+                stat: '<250ms',
+                label: isHi ? 'दो-तरफ़ा वॉइस और पेन गार्ड' : 'Two-Way AI + Pain Gate',
+                sub: isHi ? 'अंग्रेज़ी और हिंदी में तुरंत मार्गदर्शन' : 'EN/HI cues + doctor pain alerts',
+              },
+            ].map((item) => (
+              <div
+                key={item.stat}
+                className="bg-[#16181c] border border-white/10 rounded-md p-5 space-y-1.5"
+              >
+                <div className="font-display text-3xl font-bold text-[#FFD31D]">
+                  {item.stat}
+                </div>
+                <div className="text-sm font-semibold text-white">{item.label}</div>
+                <div className="text-xs text-zinc-400">{item.sub}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* 4-Step End-to-End Walkthrough */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {[
+              {
+                step: '01',
+                title: isHi ? 'डॉक्टर डैशबोर्ड और 4-अंकीय कोड' : 'Doctor Prescribes & Shares Code',
+                desc: isHi
+                  ? 'डॉक्टर व्यायाम, रेप्स, साइड और दर्द सीमा तय कर 4-अंकीय कोड कॉपी करके मरीज को देते हैं।'
+                  : 'Doctor sets exercises, reps, side, and pain threshold, then copies a 4-digit access code.',
+              },
+              {
+                step: '02',
+                title: isHi ? 'अभ्यास से पहले दर्द जांच' : 'Pre-Workout Pain Safety Gate',
+                desc: isHi
+                  ? 'मरीज 0–10 दर्द स्कोर चुनता है। सीमा से अधिक दर्द होने पर सत्र रुक जाता है और डॉक्टर को अलर्ट जाता है।'
+                  : 'Patient logs 0–10 pain before starting. High pain locks the workout and alerts the doctor.',
+              },
+              {
+                step: '03',
+                title: isHi ? 'सख्त पोस्चर + दो-तरफ़ा वॉइस' : 'Strict Posture & Two-Way AI',
+                desc: isHi
+                  ? 'गलत मुद्रा पकड़कर सुधार का तरीका बताता है और Gemini + Gnani से मरीज के सवालों का जवाब देता है।'
+                  : 'Flags bad form with how-to-improve tips and answers patient questions in EN/HI.',
+              },
+              {
+                step: '04',
+                title: isHi ? 'पोस्ट-दर्द और डॉक्टर सिंक' : 'Post-Pain & Doctor Sync',
+                desc: isHi
+                  ? 'सत्र के बाद दर्द स्तर, सटीकता और पूरे रेप्स अपने आप डॉक्टर डैशबोर्ड में सिंक हो जाते हैं।'
+                  : 'Post-session pain, reps, and accuracy sync straight back to the Doctor Dashboard.',
+              },
+            ].map((flow) => (
+              <div
+                key={flow.step}
+                className="bg-[#16181c] border border-white/10 rounded-md p-5 flex flex-col gap-2.5"
+              >
+                <span className="inline-flex w-fit px-2.5 py-0.5 rounded-sm bg-[#FFD31D]/15 border border-[#FFD31D]/40 text-[#FFD31D] text-xs font-bold tracking-wider">
+                  STEP {flow.step}
+                </span>
+                <h4 className="font-display text-lg font-bold uppercase tracking-wide text-white">
+                  {flow.title}
+                </h4>
+                <p className="text-xs text-zinc-300 leading-relaxed">{flow.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* 3. FIND WHAT FITS YOU — 3 PROGRAM CARDS */}
       <section className="py-16 bg-[#090909] border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-10">
