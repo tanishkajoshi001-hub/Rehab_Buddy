@@ -5,12 +5,12 @@ import { useAppShell } from '../providers/useAppShell';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { language, setLanguage, t, currentPath, navigate, authSession, logout } = useAppShell();
-  const [patientTab, setPatientTab] = useState<'home' | 'plan' | 'progress'>('home');
+  const [patientTab, setPatientTab] = useState<'home' | 'plan' | 'progress' | 'dashboard'>('home');
 
   useEffect(() => {
     const onTabSync = (evt: Event) => {
-      const detail = (evt as CustomEvent<'home' | 'plan' | 'progress'>).detail;
-      if (detail === 'home' || detail === 'plan' || detail === 'progress') {
+      const detail = (evt as CustomEvent<'home' | 'plan' | 'progress' | 'dashboard'>).detail;
+      if (detail === 'home' || detail === 'plan' || detail === 'progress' || detail === 'dashboard') {
         setPatientTab(detail);
       }
     };
@@ -21,7 +21,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const isLandingPage = currentPath === APP_ROUTES.HOME;
   const isDoctorRoute = currentPath.startsWith(APP_ROUTES.DOCTOR);
 
-  const handlePatientTabChange = (tab: 'home' | 'plan' | 'progress') => {
+  const handlePatientTabChange = (tab: 'home' | 'plan' | 'progress' | 'dashboard') => {
     setPatientTab(tab);
     window.dispatchEvent(new CustomEvent('rehabbuddy:patient-tab', { detail: tab }));
   };

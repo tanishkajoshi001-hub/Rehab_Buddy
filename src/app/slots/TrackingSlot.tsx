@@ -26,6 +26,111 @@ import { CheckCircle2, HeartPulse, Mic, Sparkles, Trophy, Volume2, VolumeX, X } 
 
 const TRACKING_TIPS_SEEN_KEY = 'rehabbuddy.trackingTipsSeen';
 
+function getPostureBannerInfo(
+  formStatus: TrackingSnapshot['formStatus'] | undefined,
+  feedbackCode: string | null | undefined,
+  language: 'en' | 'hi'
+): { tone: 'good' | 'warn' | 'bad' | 'neutral'; label: string; tip: string } {
+  const hi = language === 'hi';
+  if (feedbackCode === 'POSTURE_TORSO_LEAN') {
+    return {
+      tone: 'bad',
+      label: hi ? 'मुद्रा सुधारें: शरीर झुक रहा है' : 'Poor Form: Torso Leaning',
+      tip: hi
+        ? 'सुधार कैसे करें: अपनी पीठ सीधी रखें, कोर को हल्का कसें और केवल लक्ष्य जोड़ को हिलाएं।'
+        : 'How to improve: Keep your back upright, brace your core, and move only the target joint.',
+    };
+  }
+  if (feedbackCode === 'POSTURE_SHOULDER_HIKE') {
+    return {
+      tone: 'bad',
+      label: hi ? 'मुद्रा सुधारें: कंधा ऊपर उठ रहा है' : 'Poor Form: Shoulder Hiking',
+      tip: hi
+        ? 'सुधार कैसे करें: दोनों कंधों को कानों से दूर नीचे की ओर आराम से बराबर रखें।'
+        : 'How to improve: Relax both shoulders down away from your ears and keep them level.',
+    };
+  }
+  if (feedbackCode === 'POSTURE_HIP_TILT') {
+    return {
+      tone: 'bad',
+      label: hi ? 'मुद्रा सुधारें: कूल्हे झुक रहे हैं' : 'Poor Form: Uneven Hips',
+      tip: hi
+        ? 'सुधार कैसे करें: दोनों तरफ से कमर को सीधा और स्थिर रखें।'
+        : 'How to improve: Keep your pelvis level and steady on both sides.',
+    };
+  }
+  if (feedbackCode === 'POSTURE_ELBOW_DRIFT') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म सुधारें: कोहनी बाहर जा रही है' : 'Form Needs Adjustment: Elbow Drifting',
+      tip: hi
+        ? 'सुधार कैसे करें: ऊपरी बांह को पसलियों के पास टिकाकर रखें और केवल कोहनी मोड़ें।'
+        : 'How to improve: Tuck your upper arm close to your ribs and bend only at the elbow.',
+    };
+  }
+  if (feedbackCode === 'POSTURE_KNEE_BENT') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म सुधारें: घुटना मुड़ रहा है' : 'Form Needs Adjustment: Knee Bending',
+      tip: hi
+        ? 'सुधार कैसे करें: पैर उठाते समय घुटने को बिल्कुल सीधा रखें।'
+        : 'How to improve: Keep your leg straight and gently lock your knee as you lift.',
+    };
+  }
+  if (feedbackCode === 'POSTURE_ARM_BENT') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म सुधारें: बांह मुड़ रही है' : 'Form Needs Adjustment: Keep Arm Straight',
+      tip: hi
+        ? 'सुधार कैसे करें: पेंडुलम स्विंग के दौरान अपनी बांह को ढीला और सीधा रखें।'
+        : 'How to improve: Relax your shoulder and keep your arm straight as it swings gently.',
+    };
+  }
+  if (feedbackCode === 'FORM_TOO_FAST') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म सुधारें: गति बहुत तेज़ है' : 'Form Needs Adjustment: Moving Too Fast',
+      tip: hi
+        ? 'सुधार कैसे करें: बेहतर नियंत्रण और सुरक्षा के लिए धीरे-धीरे अभ्यास करें।'
+        : 'How to improve: Slow down and control each repetition smoothly.',
+    };
+  }
+  if (feedbackCode === 'FORM_OVERSHOOT') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म सुधारें: कोण लक्ष्य से आगे है' : 'Form Needs Adjustment: Past Target Angle',
+      tip: hi
+        ? 'सुधार कैसे करें: थोड़ा वापस आकर निर्धारित लक्ष्य कोण के भीतर रहें।'
+        : 'How to improve: Ease back slightly to stay within your safe target angle.',
+    };
+  }
+  if (formStatus === 'incorrect' || formStatus === 'needs-adjustment') {
+    return {
+      tone: 'warn',
+      label: hi ? 'फॉर्म में सुधार की आवश्यकता' : 'Form Needs Adjustment',
+      tip: hi
+        ? 'सुधार कैसे करें: शरीर को सीधा रखें और धीरे-धीरे लक्ष्य कोण की ओर बढ़ें।'
+        : 'How to improve: Keep your posture upright and move smoothly toward the target angle.',
+    };
+  }
+  if (formStatus === 'correct') {
+    return {
+      tone: 'good',
+      label: hi ? 'बढ़िया फॉर्म' : 'Good Form',
+      tip: hi
+        ? 'मुद्रा सही है—इसी तरह नियंत्रित गति से जारी रखें।'
+        : 'Posture is aligned—keep moving with smooth control.',
+    };
+  }
+  return {
+    tone: 'neutral',
+    label: hi ? 'मुद्रा जांच तैयार' : 'Posture Check Ready',
+    tip: hi
+      ? 'कैमरा शुरू होने पर लाइव मुद्रा और फॉर्म की जांच अपने आप होगी।'
+      : 'Strict posture and form analysis runs automatically once camera starts.',
+  };
+}
+
 /**
  * Tracking & Motion Engine Slot.
  * Renders a 70% / 30% side-by-side layout: live camera + pose tracking on the left,
@@ -52,6 +157,7 @@ export const TrackingSlot: React.FC = () => {
   const introSpokenRef = useRef<boolean>(false);
   const prefetchedIntroRef = useRef<{ text: string; audioBase64: string | null } | null>(null);
   const lastFeedbackAtRef = useRef<number>(0);
+  const lastFeedbackCodeRef = useRef<string | null>(null);
   const completionHandledRef = useRef<boolean>(false);
   const sessionSavedRef = useRef<boolean>(false);
   const completedRepsRef = useRef<{ reps: number; holdMs: number; holdGoalMs: number | null }>({
@@ -356,8 +462,13 @@ export const TrackingSlot: React.FC = () => {
       latestSnapshot.feedbackCode === 'POSE_NOT_CLEAR';
 
     const nowMs = Date.now();
-    if (needsCorrection && nowMs - lastFeedbackAtRef.current > 5000) {
+    const currentCode = latestSnapshot.feedbackCode ?? null;
+    const isNewFault = currentCode !== null && currentCode !== lastFeedbackCodeRef.current;
+    const cooldownMs = isNewFault ? 2500 : 5000;
+
+    if (needsCorrection && nowMs - lastFeedbackAtRef.current > cooldownMs) {
       lastFeedbackAtRef.current = nowMs;
+      lastFeedbackCodeRef.current = currentCode;
       void backendClient
         .getCoachFeedback({
           exerciseId: activeDefinition.id,
@@ -565,6 +676,31 @@ export const TrackingSlot: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const posture = getPostureBannerInfo(
+                  latestSnapshot?.formStatus,
+                  latestSnapshot?.feedbackCode,
+                  language
+                );
+                const toneClasses =
+                  posture.tone === 'bad'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : posture.tone === 'warn'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : posture.tone === 'good'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700';
+                return (
+                  <div
+                    className={`rounded-xl border px-4 py-2.5 text-xs flex flex-col gap-0.5 ${toneClasses}`}
+                    data-testid="live-posture-banner"
+                  >
+                    <div className="font-bold">{posture.label}</div>
+                    <div>{posture.tip}</div>
+                  </div>
+                );
+              })()}
 
               {((latestSnapshot &&
                 (latestSnapshot.status === 'completed' ||

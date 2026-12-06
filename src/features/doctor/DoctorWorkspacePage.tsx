@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
+  Copy,
   Plus,
   RotateCcw,
   Save,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DoctorDataPort,
@@ -33,6 +36,7 @@ import {
   validateExerciseDefinition,
 } from '../rehab-tracking/config/exercises';
 import { useAppShell } from '../../app/providers/useAppShell';
+import { DoctorDashboard } from './components';
 
 export interface DoctorWorkspacePageProps {
   doctorPort?: DoctorDataPort;
@@ -107,7 +111,7 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
   const cloudConfigured = Boolean(activeDoctorPort.isCloudConfigured);
   const resolvedDoctorId = authSession?.userId ?? doctorId ?? DEFAULT_DEMO_DOCTOR_ID;
 
-  const [sidebarNav, setSidebarNav] = useState<'patients' | 'plans' | 'alerts' | 'reports'>('patients');
+  const [sidebarNav, setSidebarNav] = useState<'patients' | 'dashboard' | 'plans' | 'alerts' | 'reports'>('dashboard');
   const [viewMode, setViewMode] = useState<'detail' | 'roster' | 'add'>('detail');
   const [showPlanEditor, setShowPlanEditor] = useState<boolean>(true);
   const [suggestionStatus, setSuggestionStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
@@ -132,6 +136,11 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
     Array<{ exerciseId: string; repGoal: number }>
   >([{ exerciseId: 'elbow_gentle_flexion_rep', repGoal: 10 }]);
   const [addingPatient, setAddingPatient] = useState<boolean>(false);
+  const [generatedCodeModal, setGeneratedCodeModal] = useState<{
+    patientName: string;
+    accessCode: string;
+  } | null>(null);
+  const [codeCopied, setCodeCopied] = useState<boolean>(false);
   const [showMessageComposer, setShowMessageComposer] = useState<boolean>(false);
   const [doctorMessageDraft, setDoctorMessageDraft] = useState<string>('');
   const [sendingMessage, setSendingMessage] = useState<boolean>(false);
@@ -272,11 +281,38 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
           durableStorage: true,
           message: `Patient "${created.displayName}" added! Share this 4-digit code with the patient to view their plan: ${created.accessCode}`,
         });
+        setCodeCopied(false);
+        setGeneratedCodeModal({
+          patientName: created.displayName,
+          accessCode: created.accessCode,
+        });
       }
     } catch (err) {
       setErrorMessage(formatDataPortError(err, 'Unable to add new patient.'));
     } finally {
       setAddingPatient(false);
+    }
+  };
+
+  const handleCopyAccessCode = async (code: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else if (typeof document !== 'undefined') {
+        const el = document.createElement('textarea');
+        el.value = code;
+        el.setAttribute('readonly', '');
+        el.style.position = 'absolute';
+        el.style.left = '-9999px';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 2500);
+    } catch {
+      // ignore clipboard errors in restricted environments
     }
   };
 
@@ -765,6 +801,20 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
             <button
               type="button"
               onClick={() => {
+                setSidebarNav('dashboard');
+                setViewMode('roster');
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                sidebarNav === 'dashboard'
+                  ? 'bg-[#1F3629] text-white'
+                  : 'text-[#A7B8AE] hover:text-white hover:bg-[#192A20]'
+              }`}
+            >
+              <span>Dashboard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setSidebarNav('patients');
                 setViewMode('roster');
               }}
@@ -837,8 +887,24 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
           </div>
         )}
 
+        {/* Dashboard View */}
+        {sidebarNav === 'dashboard' && (
+          <DoctorDashboard
+            patients={patients}
+            selectedPatientId={selectedPatientId}
+            patientSessions={patientSessions}
+            onSelectPatient={(patientId) => {
+              setSelectedPatientId(patientId);
+              setSidebarNav('patients');
+              setViewMode('detail');
+            }}
+          />
+        )}
+
         {/* Top Bar with Add Patient toggle (always accessible for tests & quick actions) */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        {sidebarNav === 'patients' && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-4">
           {viewMode === 'detail' && selectedPatient ? (
             <div>
               <button
@@ -1751,7 +1817,94 @@ export const DoctorWorkspacePage: React.FC<DoctorWorkspacePageProps> = ({
             </div>
           </div>
         )}
+          </>
+        )}
       </main>
+
+      {/* Generated 4-Digit Patient Access Code Popup */}
+      {generatedCodeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="generated-code-modal-title"
+          data-testid="generated-code-modal"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#E5EAE7] shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#E6F4EC] text-[#146C43] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2
+                    id="generated-code-modal-title"
+                    className="text-base font-bold text-[#111C16]"
+                  >
+                    Patient Code Generated
+                  </h2>
+                  <p className="text-xs text-[#6B7280]">
+                    Share this 4-digit code with{' '}
+                    <span className="font-semibold text-[#111C16]">
+                      {generatedCodeModal.patientName}
+                    </span>{' '}
+                    to sign in.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGeneratedCodeModal(null)}
+                className="p-1 rounded-lg text-[#6B7280] hover:bg-[#F2F5F3] hover:text-[#111C16]"
+                aria-label="Close popup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#F7F9F8] border border-[#D8E0DB] p-5 flex flex-col items-center gap-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                Patient Access Code
+              </span>
+              <div
+                className="text-4xl font-extrabold tracking-[0.25em] text-[#146C43] font-mono select-all"
+                data-testid="generated-access-code"
+              >
+                {generatedCodeModal.accessCode}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyAccessCode(generatedCodeModal.accessCode)}
+                data-testid="copy-access-code-btn"
+                className="mt-1 px-4 py-2 rounded-lg border border-[#146C43] bg-white hover:bg-[#E6F4EC] text-[#146C43] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                {codeCopied ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>Copy Code</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGeneratedCodeModal(null)}
+                data-testid="close-generated-code-modal-btn"
+                className="px-4 py-2 rounded-lg bg-[#146C43] hover:bg-[#115C39] text-white text-sm font-semibold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
