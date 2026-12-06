@@ -121,7 +121,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
       .reverse()
       .map((s, idx) => ({
         label: `S${idx + 1}`,
-        value: 90 + idx * 5 + Math.random() * 10, // Mock ROM data
+        value: Math.round(90 + idx * 5 + ((s.accuracyPercent ?? 70) / 10)),
         date: s.endedAt,
       }));
   }, [sessions]);
