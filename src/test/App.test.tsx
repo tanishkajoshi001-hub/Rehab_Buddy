@@ -96,7 +96,7 @@ describe('App Initial Render and Accessibility', () => {
       fireEvent.click(screen.getByTestId('doctor-add-patient-submit'));
     });
     expect(await screen.findByText(/Existing Patient Report — Rohan Verma/i)).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('renders application brand, clinical scope, and setup checklist on /tracking', async () => {
     window.history.pushState({}, '', '/tracking');

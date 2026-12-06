@@ -31,10 +31,11 @@ export class BackendTrackingController implements RehabTrackingController {
   private latencySamples: number[] = [];
   private frameTimerId: number | null = null;
   private scheduledNextTimerId: number | null = null;
-  private readonly minFrameIntervalMs = 66; // ~15 FPS inference keeps camera video smooth
+  private readonly minFrameIntervalMs = 55; // ~18 FPS pipelined inference
   private isRunning = false;
   private isPaused = false;
-  private inFlight = false;
+  private inFlightCount = 0;
+  private readonly maxWsInFlight = 2;
   private lastSentAtMs = 0;
   private mirrored = true;
   private showSkeleton = true;
@@ -77,7 +78,7 @@ export class BackendTrackingController implements RehabTrackingController {
   public async startExercise(definition: ExerciseDefinition): Promise<void> {
     this.stopCaptureLoop();
     this.closeWebSocket();
-    this.inFlight = false;
+    this.inFlightCount = 0;
     this.activeDefinition = definition;
     const started = await backendClient.startTrackingSession(definition);
     this.sessionId = started.sessionId;
@@ -157,7 +158,7 @@ export class BackendTrackingController implements RehabTrackingController {
       const url = backendClient.getTrackingWebSocketUrl(sessionId);
       const ws = new WebSocket(url);
       ws.onmessage = (event) => {
-        this.inFlight = false;
+        this.inFlightCount = Math.max(0, this.inFlightCount - 1);
         try {
           const data = JSON.parse(String(event.data)) as {
             snapshot?: TrackingSnapshot;
@@ -217,31 +218,27 @@ export class BackendTrackingController implements RehabTrackingController {
           const elapsed = performance.now() - this.lastSentAtMs;
           const delay = Math.max(0, this.minFrameIntervalMs - elapsed);
           if (delay <= 4) {
-            window.requestAnimationFrame(() => {
-              void this.captureAndSendFrame();
-            });
+            void this.captureAndSendFrame();
           } else {
             if (this.scheduledNextTimerId !== null) {
               window.clearTimeout(this.scheduledNextTimerId);
             }
             this.scheduledNextTimerId = window.setTimeout(() => {
               this.scheduledNextTimerId = null;
-              window.requestAnimationFrame(() => {
-                void this.captureAndSendFrame();
-              });
+              void this.captureAndSendFrame();
             }, delay);
           }
         }
       };
       ws.onopen = () => {
-        this.inFlight = false;
+        this.inFlightCount = 0;
         void this.captureAndSendFrame();
       };
       ws.onerror = () => {
-        this.inFlight = false;
+        this.inFlightCount = 0;
       };
       ws.onclose = () => {
-        this.inFlight = false;
+        this.inFlightCount = 0;
       };
       this.ws = ws;
     } catch {
@@ -263,15 +260,17 @@ export class BackendTrackingController implements RehabTrackingController {
   private startCaptureLoop(): void {
     this.stopCaptureLoop();
     if (typeof window === 'undefined') return;
-    // Safety watchdog in case a WebSocket frame is dropped; main loop is driven by ws.onmessage
+    // Drive pipelined frame capture smoothly while guarding against dropped frames
     this.frameTimerId = window.setInterval(() => {
-      if (this.inFlight && performance.now() - this.lastSentAtMs > 800) {
-        this.inFlight = false;
+      if (this.inFlightCount > 0 && performance.now() - this.lastSentAtMs > 1200) {
+        this.inFlightCount = 0;
       }
-      if (!this.inFlight && performance.now() - this.lastSentAtMs >= this.minFrameIntervalMs) {
+      const wsOpen = this.ws && this.ws.readyState === WebSocket.OPEN;
+      const limit = wsOpen ? this.maxWsInFlight : 1;
+      if (this.inFlightCount < limit && performance.now() - this.lastSentAtMs >= this.minFrameIntervalMs) {
         void this.captureAndSendFrame();
       }
-    }, 150);
+    }, 55);
   }
 
   private stopCaptureLoop(): void {
@@ -289,13 +288,15 @@ export class BackendTrackingController implements RehabTrackingController {
     if (!this.isRunning || this.isPaused || !this.sessionId || !this.videoElement || !this.captureCanvas) {
       return;
     }
-    if (this.videoElement.readyState < 2 || this.inFlight) return;
+    const wsOpen = this.ws && this.ws.readyState === WebSocket.OPEN;
+    const limit = wsOpen ? this.maxWsInFlight : 1;
+    if (this.videoElement.readyState < 2 || this.inFlightCount >= limit) return;
 
     const srcW = this.videoElement.videoWidth || 640;
     const srcH = this.videoElement.videoHeight || 480;
-    // Downscale to 224px wide for fast, lag-free PoseLandmarker inference
-    const capW = Math.min(224, srcW);
-    const capH = Math.max(126, Math.round((srcH / srcW) * capW));
+    // Downscale to 160px wide for fast upload & low-latency PoseLandmarker inference
+    const capW = Math.min(160, srcW);
+    const capH = Math.max(90, Math.round((srcH / srcW) * capW));
     if (this.captureCanvas.width !== capW || this.captureCanvas.height !== capH) {
       this.captureCanvas.width = capW;
       this.captureCanvas.height = capH;
@@ -306,11 +307,11 @@ export class BackendTrackingController implements RehabTrackingController {
     ctx.drawImage(this.videoElement, 0, 0, capW, capH);
     const timestampMs = performance.now();
 
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (wsOpen && this.ws) {
       if (this.ws.bufferedAmount > 65536) {
         return;
       }
-      this.inFlight = true;
+      this.inFlightCount += 1;
       this.lastSentAtMs = timestampMs;
       if (typeof this.captureCanvas.toBlob === 'function') {
         this.captureCanvas.toBlob(
@@ -318,22 +319,22 @@ export class BackendTrackingController implements RehabTrackingController {
             if (blob && this.ws && this.ws.readyState === WebSocket.OPEN && this.isRunning && !this.isPaused) {
               this.ws.send(blob);
             } else {
-              this.inFlight = false;
+              this.inFlightCount = Math.max(0, this.inFlightCount - 1);
             }
           },
           'image/jpeg',
-          0.45
+          0.38
         );
       } else {
-        const imageBase64 = this.captureCanvas.toDataURL('image/jpeg', 0.45);
+        const imageBase64 = this.captureCanvas.toDataURL('image/jpeg', 0.38);
         this.ws.send(JSON.stringify({ imageBase64, width: capW, height: capH, timestampMs }));
       }
       return;
     }
 
-    const imageBase64 = this.captureCanvas.toDataURL('image/jpeg', 0.5);
+    const imageBase64 = this.captureCanvas.toDataURL('image/jpeg', 0.42);
 
-    this.inFlight = true;
+    this.inFlightCount += 1;
     this.lastSentAtMs = timestampMs;
     try {
       const res = await backendClient.processTrackingFrame(this.sessionId, {
@@ -345,7 +346,7 @@ export class BackendTrackingController implements RehabTrackingController {
       this.updateSnapshot(res.snapshot);
       this.recordTelemetry(res.snapshot.fps ?? 0, res.inferenceMs ?? null);
     } finally {
-      this.inFlight = false;
+      this.inFlightCount = Math.max(0, this.inFlightCount - 1);
     }
   }
 
