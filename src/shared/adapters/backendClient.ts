@@ -22,10 +22,20 @@ function readViteEnv(key: string): string {
   return env?.[key]?.trim() ?? '';
 }
 
+const PRODUCTION_API_BASE_URL = 'https://rehab-buddy-backend.onrender.com/api/v1';
+
 export function getApiBaseUrl(): string {
   const configured = readViteEnv('VITE_API_BASE_URL');
   if (configured) {
     return configured.replace(/\/+$/, '');
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.hostname &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  ) {
+    return PRODUCTION_API_BASE_URL;
   }
   return 'http://localhost:8000/api/v1';
 }
