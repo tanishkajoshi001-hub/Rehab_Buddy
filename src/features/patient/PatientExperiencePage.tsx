@@ -14,6 +14,7 @@ import { backendClient, createPatientDataPort } from '../../shared/adapters';
 import { getPatientTranslations } from '../i18n';
 import { ProgressScreen } from '../progress';
 import { DEMO_PATIENT_ID } from './demo/mockPatientDataPort';
+import { PatientDashboard } from './components';
 
 export interface PatientExperiencePageProps {
   dataPort?: PatientDataPort;
@@ -41,10 +42,11 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
   const [progressLoading, setProgressLoading] = useState<boolean>(false);
   const [progressError, setProgressError] = useState<string | null>(null);
 
-  const [patientTopTab, setPatientTopTab] = useState<'home' | 'plan' | 'progress'>(() => {
+  const [patientTopTab, setPatientTopTab] = useState<'home' | 'plan' | 'progress' | 'dashboard'>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'progress') return 'progress';
+      if (tabParam === 'dashboard') return 'dashboard';
     }
     return 'home';
   });
@@ -101,8 +103,8 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
 
   useEffect(() => {
     const onTabChange = (evt: Event) => {
-      const tab = (evt as CustomEvent<'home' | 'plan' | 'progress'>).detail;
-      if (tab === 'home' || tab === 'plan' || tab === 'progress') {
+      const tab = (evt as CustomEvent<'home' | 'plan' | 'progress' | 'dashboard'>).detail;
+      if (tab === 'home' || tab === 'plan' || tab === 'progress' || tab === 'dashboard') {
         setPatientTopTab(tab);
         window.dispatchEvent(new CustomEvent('rehabbuddy:patient-tab-sync', { detail: tab }));
       }
@@ -354,6 +356,18 @@ export const PatientExperiencePage: React.FC<PatientExperiencePageProps> = ({
           onRetry={() => void loadProgressSessions()}
           onBackToPlan={() => setPatientTopTab('home')}
           onBackToSummary={() => setPatientTopTab('home')}
+        />
+      )}
+
+      {/* Dashboard View */}
+      {patientTopTab === 'dashboard' && (
+        <PatientDashboard
+          sessions={progressSessions}
+          plan={plan}
+          language={activeLanguage}
+          onStartExercise={(exerciseId) =>
+            navigate(`${APP_ROUTES.TRACKING}?exerciseId=${encodeURIComponent(exerciseId)}`)
+          }
         />
       )}
     </Container>

@@ -109,8 +109,17 @@ describe('Offline/Hybrid Data Ports & Doctor Workspace (PRD F9 / FR8 / FR9)', ()
     });
 
     expect(screen.getByTestId('doctor-workspace')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Patients')[0]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-patient-demo-patient-001'));
+    });
     expect(screen.getByTestId('doctor-patient-demo-patient-001')).toBeInTheDocument();
     expect(screen.getByTestId('doctor-patient-demo-patient-002')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-patient-demo-patient-001'));
+    });
 
     // Update pain cutoff threshold and rep goal for primary patient
     const thresholdInput = screen.getByTestId('doctor-pain-threshold-input') as HTMLInputElement;
@@ -190,6 +199,13 @@ describe('Offline/Hybrid Data Ports & Doctor Workspace (PRD F9 / FR8 / FR9)', ()
       );
     });
 
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Patients')[0]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-patient-demo-patient-001'));
+    });
+
     // 1. Unauthorized error shows danger banner, never success
     await act(async () => {
       fireEvent.click(screen.getByTestId('doctor-save-plan-button'));
@@ -202,5 +218,73 @@ describe('Offline/Hybrid Data Ports & Doctor Workspace (PRD F9 / FR8 / FR9)', ()
       fireEvent.click(screen.getByTestId('doctor-save-plan-button'));
     });
     expect(screen.getByTestId('doctor-save-pending-sync')).toHaveTextContent('Saved Locally (Pending Sync)');
+  });
+
+  it('opens generated access code popup with copy option when adding a patient', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    const basePort = createDoctorDataPort();
+    const portWithCode: DoctorDataPort = {
+      listPatients: (id) => basePort.listPatients(id),
+      getPatientSessions: (id) => basePort.getPatientSessions(id),
+      getPatientPlan: (id) => basePort.getPatientPlan(id),
+      savePatientPlan: (plan) => basePort.savePatientPlan(plan),
+      addPatient: vi.fn().mockResolvedValue({
+        patientId: 'patient-code-test',
+        displayName: 'Rohan Verma',
+        accessCode: '4829',
+        injuryFocus: 'Elbow Rehab',
+        adherencePercent: 0,
+        sessionCount: 0,
+        painAlertCount: 0,
+      }),
+    };
+
+    await act(async () => {
+      render(
+        <AppProviders>
+          <DoctorWorkspacePage doctorPort={portWithCode} />
+        </AppProviders>
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Patients')[0]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-patient-demo-patient-001'));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('doctor-add-patient-toggle'));
+    });
+
+    fireEvent.change(screen.getByLabelText('Patient Full Name'), {
+      target: { value: 'Rohan Verma' },
+    });
+
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('doctor-add-patient-page'));
+    });
+
+    expect(screen.getByTestId('generated-code-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('generated-access-code')).toHaveTextContent('4829');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('copy-access-code-btn'));
+    });
+
+    expect(writeTextMock).toHaveBeenCalledWith('4829');
+    expect(screen.getByTestId('copy-access-code-btn')).toHaveTextContent('Copied!');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('close-generated-code-modal-btn'));
+    });
+
+    expect(screen.queryByTestId('generated-code-modal')).not.toBeInTheDocument();
   });
 });

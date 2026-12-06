@@ -6,7 +6,6 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
-  Video,
 } from 'lucide-react';
 import { APP_ROUTES } from '../../shared/contracts';
 import { useAppShell } from '../providers/useAppShell';
@@ -75,15 +74,6 @@ export const LandingPage: React.FC = () => {
               >
                 <span>{isHi ? 'शुरू करें (Let’s Get Started)' : "Let's Get Started"}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate(APP_ROUTES.TRACKING)}
-                className="min-h-[48px] px-6 py-3.5 bg-white/10 hover:bg-white/20 border border-white/25 text-white font-display font-semibold uppercase tracking-wider text-base rounded-sm inline-flex items-center gap-2 transition-colors"
-              >
-                <Video className="w-4 h-4 text-[#FFD31D]" aria-hidden="true" />
-                <span>{isHi ? 'लाइव कैमरा आज़माएं' : 'Try Live Camera'}</span>
               </button>
             </div>
 

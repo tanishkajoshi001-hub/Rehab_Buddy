@@ -12,8 +12,8 @@ interface HeaderProps {
   onSignOut?: () => void;
   currentPath?: string;
   onNavigate?: (path: string) => void;
-  patientTab?: 'home' | 'plan' | 'progress';
-  onPatientTabChange?: (tab: 'home' | 'plan' | 'progress') => void;
+  patientTab?: 'home' | 'plan' | 'progress' | 'dashboard';
+  onPatientTabChange?: (tab: 'home' | 'plan' | 'progress' | 'dashboard') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -50,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
               {(
                 [
                   { id: 'home', label: language === 'hi' ? 'होम' : 'Home' },
+                  { id: 'dashboard', label: language === 'hi' ? 'डैशबोर्ड' : 'Dashboard' },
                   { id: 'progress', label: language === 'hi' ? 'प्रगति' : 'Progress' },
                 ] as const
               ).map((tab) => {

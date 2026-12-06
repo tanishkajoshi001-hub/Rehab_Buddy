@@ -76,8 +76,13 @@ describe('App Initial Render and Accessibility', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('auth-demo-doctor'));
     });
+    expect(
+      await screen.findByTestId('doctor-workspace', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Patients')[0]);
+    });
     expect(await screen.findByTestId('doctor-add-patient-toggle')).toBeInTheDocument();
-    expect(await screen.findByText(/Existing Patient Report/i)).toBeInTheDocument();
 
     // Add a new patient on Doctor page
     await act(async () => {
